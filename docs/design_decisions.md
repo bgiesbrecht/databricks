@@ -57,6 +57,10 @@ so they are listed here to be reviewed, changed or defended.
 
 ## Known limitations and next steps
 
+* **Two annualized leakage figures.** The training notebook annualizes the Sep–Nov hold-out window and prints about $8.3M a year
+  on flagged quotes. That window is peak season, during the diesel spike. The business case uses the more conservative
+  full-year 2026 run rate: $11.3M of leakage × 56% on flagged quotes = $6.3M a year.
+
 * **Synthetic data.** Ground truth is known, which is good for validation, but real survey error will be messier. The first real-data step is a backtest on a branch's last 12 months.
 * **No lost-bid modeling.** Raising a price can lose the job. Next: add win/loss outcomes and optimize expected margin, not just margin.
 * **The region filter uses a mapping table.** Next: move to ABAC policies on a governed `region` tag.
