@@ -1,0 +1,26 @@
+# Northstar Moving & Storage: Quote Intelligence
+# End-to-end build: Lakeflow ingest -> Unity Catalog governance -> ML -> Lakebase -> Genie -> Databricks App.
+# Deploy:  databricks bundle deploy -t dev --profile <your-profile>
+# Run:     databricks bundle run quote_intelligence_e2e -t dev --profile <your-profile>
+bundle:
+  name: quote-intelligence
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds every asset of the build
+    default: relocation_demo
+  warehouse_id:
+    description: SQL warehouse used by the app, Genie and SQL tasks
+    lookup:
+      warehouse: "Serverless Starter Warehouse"
+  as_of:
+    description: Business date the synthetic history runs up to
+    default: "2026-11-20"
+
+targets:
+  dev:
+    mode: development
+    default: true
