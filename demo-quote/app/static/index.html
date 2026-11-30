@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northstar Quote Review</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5d6b7a; --line:#e3e8ee; --bg:#f6f8fa; --card:#fff; --brand:#0b4f8a;
+          --high:#b42318; --med:#b54708; --low:#067647; --good:#067647; }
+  * { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; color:var(--ink); background:var(--bg) }
+  header { background:var(--brand); color:#fff; padding:14px 24px; display:flex; align-items:baseline; gap:16px }
+  header h1 { font-size:18px; margin:0 } header span { opacity:.8 }
+  nav { display:flex; gap:4px; padding:0 24px; background:#fff; border-bottom:1px solid var(--line) }
+  nav button { border:0; background:none; padding:12px 14px; cursor:pointer; color:var(--muted); font-weight:600; border-bottom:3px solid transparent }
+  nav button.on { color:var(--brand); border-color:var(--brand) }
+  main { padding:20px 24px; max-width:1400px }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px }
+  .kpi .v { font-size:26px; font-weight:700 } .kpi .l { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em }
+  .kpi .s { color:var(--muted); font-size:12px }
+  table { width:100%; border-collapse:collapse; background:#fff } th,td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); white-space:nowrap }
+  th { font-size:12px; color:var(--muted); font-weight:600; background:#fafbfc } td.num, th.num { text-align:right; font-variant-numeric:tabular-nums }
+  tr.click { cursor:pointer } tr.click:hover { background:#f0f5fb }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; color:#fff }
+  .high { background:var(--high) } .medium { background:var(--med) } .low { background:var(--low) }
+  .row { display:flex; gap:16px; align-items:flex-start } .row > * { flex:1 }
+  .muted { color:var(--muted) } .note { background:#fffbeb; border:1px solid #fde68a; padding:10px 12px; border-radius:6px; margin:10px 0 }
+  .bar { height:8px; background:#e8eef5; border-radius:4px; overflow:hidden } .bar i { display:block; height:100%; background:var(--med) }
+  select, input, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px }
+  button.act { border:0; border-radius:6px; padding:8px 12px; font-weight:600; cursor:pointer; color:#fff; background:var(--brand) }
+  button.alt { background:#475467 } button.warn { background:var(--med) }
+  pre { white-space:pre-wrap; background:#0f172a; color:#e2e8f0; padding:10px; border-radius:6px; font-size:12px }
+  .hidden { display:none } h2 { font-size:15px; margin:4px 0 10px } .tiny { font-size:12px }
+</style>
+</head>
+<body>
+<header><h1>Northstar Quote Review</h1><span>Catch under-quoted moves before the truck rolls</span></header>
+<nav>
+  <button data-tab="overview" class="on">Overview</button>
+  <button data-tab="queue">Review queue</button>
+  <button data-tab="genie">Ask Genie</button>
+</nav>
+<main>
+  <section id="overview">
+    <div class="grid" id="kpis"></div>
+    <div class="row">
+      <div class="card"><h2>Quarterly margin and leakage <span class="muted tiny">(UC metric view · SQL warehouse)</span></h2><table id="qtbl"></table></div>
+      <div class="card"><h2>Where leakage comes from: survey method, last 12 months</h2><table id="stbl"></table></div>
+    </div>
+  </section>
+
+  <section id="queue" class="hidden">
+    <div class="card" style="margin-bottom:12px; display:flex; gap:10px; align-items:center">
+      <b>Filter</b>
+      <select id="ftier"><option value="">All risk tiers</option><option>high</option><option>medium</option></select>
+      <select id="fregion"><option value="">All regions</option><option>Northeast</option><option>Southeast</option><option>Midwest</option><option>South Central</option><option>Mountain</option><option>West</option></select>
+      <select id="fstatus"><option value="pending">Pending</option><option value="decided">Decided</option><option value="all">All</option></select>
+      <span class="muted tiny" id="qlat"></span>
+    </div>
+    <div class="row">
+      <div class="card" style="flex:1.6; overflow:auto; max-height:72vh"><table id="queueTbl"></table></div>
+      <div class="card" id="detail"><span class="muted">Select a quote to review it.</span></div>
+    </div>
+  </section>
+
+  <section id="genie" class="hidden">
+    <div class="card">
+      <h2>Ask about quote accuracy, margin and leakage</h2>
+      <div style="display:flex; gap:8px"><input id="gq" style="flex:1" placeholder="e.g. Which 5 branches had the most margin leakage last quarter?"><button class="act" id="gask">Ask</button></div>
+      <div class="tiny muted" style="margin-top:6px">Try: <a href="#" class="ex">What share of phone-surveyed moves were under-quoted this year?</a> ·
+        <a href="#" class="ex">Compare gross margin % by region for Q3 2026</a> ·
+        <a href="#" class="ex">How much margin leakage came from moves with stairs?</a></div>
+      <div id="gout" style="margin-top:12px"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const usd = v => v == null ? "" : "$" + Math.round(+v).toLocaleString();
+const pct = v => v == null ? "" : (100 * +v).toFixed(1) + "%";
+const api = async (p, o) => { const r = await fetch(p, o); if (!r.ok) throw new Error(await r.text()); return r.json(); };
+let convo = null;
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== b.dataset.tab));
+  if (b.dataset.tab === "queue") loadQueue();
+});
+
+async function loadKpis() {
+  const k = await api("/api/kpis");
+  const q0 = k.quarters[0] || {}, risk = k.open_pipeline.filter(r => r.risk_tier !== "low");
+  const atRisk = risk.reduce((a, r) => a + +r.margin_at_risk, 0), uplift = risk.reduce((a, r) => a + +r.uplift, 0);
+  const n = risk.reduce((a, r) => a + +r.quotes, 0);
+  $("#kpis").innerHTML = [
+    ["Gross margin, " + (q0.quarter || ""), pct(q0.gross_margin_pct), "target 23.0%"],
+    ["Margin leakage, " + (q0.quarter || ""), usd(q0.margin_leakage), pct(q0.under_quoted_rate) + " of moves under-quoted"],
+    ["Open quotes at risk", n.toLocaleString(), usd(atRisk) + " predicted overrun"],
+    ["Recovered by repricing", usd(k.decisions.margin_recovered), k.decisions.quotes_decided + " quotes reviewed · " + usd(uplift) + " available"],
+  ].map(([l, v, s]) => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  $("#qtbl").innerHTML = "<tr><th>Quarter</th><th class=num>Moves</th><th class=num>Revenue</th><th class=num>GM %</th><th class=num>Leakage</th><th class=num>Under-quoted</th></tr>" +
+    k.quarters.map(r => `<tr><td>${r.quarter}</td><td class=num>${(+r.moves).toLocaleString()}</td><td class=num>${usd(r.revenue)}</td><td class=num>${pct(r.gross_margin_pct)}</td><td class=num>${usd(r.margin_leakage)}</td><td class=num>${pct(r.under_quoted_rate)}</td></tr>`).join("");
+  const max = Math.max(...k.by_survey.map(r => +r.margin_leakage));
+  $("#stbl").innerHTML = "<tr><th>Survey</th><th class=num>Moves</th><th class=num>Under-quoted</th><th class=num>Leakage</th><th style='width:30%'></th></tr>" +
+    k.by_survey.map(r => `<tr><td>${r.survey_type}</td><td class=num>${(+r.moves).toLocaleString()}</td><td class=num>${pct(r.under_quoted_rate)}</td><td class=num>${usd(r.margin_leakage)}</td><td><div class=bar><i style="width:${100 * r.margin_leakage / max}%"></i></div></td></tr>`).join("");
+}
+
+async function loadQueue() {
+  const p = new URLSearchParams({ status: $("#fstatus").value });
+  if ($("#ftier").value) p.set("tier", $("#ftier").value);
+  if ($("#fregion").value) p.set("region", $("#fregion").value);
+  const r = await api("/api/queue?" + p);
+  $("#qlat").textContent = `${r.rows.length} quotes · Lakebase query ${r.lakebase_ms} ms`;
+  $("#queueTbl").innerHTML = "<tr><th>Quote</th><th>Risk</th><th>Branch</th><th>Survey</th><th>Move date</th><th class=num>Quoted</th><th class=num>Predicted cost</th><th class=num>Pred. margin</th><th class=num>At risk</th><th>Decision</th></tr>" +
+    r.rows.map(q => `<tr class=click data-id="${q.quote_id}"><td>${q.quote_id}</td><td><span class="pill ${q.risk_tier}">${q.risk_tier}</span></td><td>${q.branch_name}</td><td>${q.survey_type}</td><td>${q.requested_move_date}</td>
+      <td class=num>${usd(q.quoted_price)}</td><td class=num>${usd(q.predicted_cost)}</td><td class=num>${pct(q.predicted_margin_pct)}</td><td class=num>${usd(q.margin_at_risk)}</td><td>${q.decision || ""}</td></tr>`).join("");
+  document.querySelectorAll("#queueTbl tr.click").forEach(tr => tr.onclick = () => showQuote(tr.dataset.id));
+}
+["#ftier", "#fregion", "#fstatus"].forEach(s => $(s).onchange = loadQueue);
+
+async function showQuote(id) {
+  const { quote: q, history } = await api("/api/quote/" + id);
+  const drivers = q.top_drivers.map(d => `<tr><td>${d.factor}</td><td class=num>+${usd(d.usd)}</td></tr>`).join("");
+  $("#detail").innerHTML = `
+    <h2>${q.quote_id} <span class="pill ${q.risk_tier}">${q.risk_tier}</span></h2>
+    <div class=muted>${q.branch_name} · ${q.move_type}, ${Math.round(q.distance_miles)} mi · ${q.home_size}, ${q.service_level} · ${q.survey_type} survey · moves ${q.requested_move_date}</div>
+    <table style="margin-top:10px">
+      <tr><td>Estimator's cost estimate</td><td class=num>${usd(q.estimator_cost_estimate)}</td></tr>
+      <tr><td><b>Model: predicted cost to serve</b></td><td class=num><b>${usd(q.predicted_cost)}</b></td></tr>
+      <tr><td>Quoted price</td><td class=num>${usd(q.quoted_price)}</td></tr>
+      <tr><td>Predicted margin at quoted price</td><td class=num>${pct(q.predicted_margin_pct)} <span class=muted>(planned ${pct(q.planned_margin_pct)})</span></td></tr>
+      <tr><td><b>Recommended price (23% margin)</b></td><td class=num><b>${usd(q.recommended_price)}</b></td></tr>
+    </table>
+    <h2 style="margin-top:12px">What the rate card missed <span class="muted tiny">(model attribution, model v${q.model_version})</span></h2>
+    <table>${drivers}</table>
+    <div class=note><b>Note for the estimator</b> <span class="muted tiny">(AI-generated from the numbers above)</span><br>${q.estimator_note || ""}</div>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+      <input id="fp" type="number" value="${Math.round(q.recommended_price)}" style="width:110px">
+      <button class=act onclick="decide('${q.quote_id}','reprice')">Reprice</button>
+      <button class="act alt" onclick="decide('${q.quote_id}','keep_price')">Keep price</button>
+      <button class="act warn" onclick="decide('${q.quote_id}','escalate')">Escalate</button>
+    </div>
+    <input id="dnote" placeholder="Optional note" style="width:100%; margin-top:8px">
+    <h2 style="margin-top:14px">Decision history <span class="muted tiny">(Lakebase)</span></h2>
+    ${history.length ? "<table>" + history.map(h => `<tr><td>${h.decided_at.slice(0, 16).replace("T", " ")}</td><td>${h.action}</td><td class=num>${usd(h.final_price)}</td><td>${h.analyst}</td></tr>`).join("") + "</table>" : "<span class=muted>No decisions yet.</span>"}`;
+}
+
+async function decide(id, action) {
+  const body = { action, final_price: action === "reprice" ? +$("#fp").value : null, note: $("#dnote").value || null };
+  await api(`/api/quote/${id}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  await showQuote(id); loadQueue(); loadKpis();
+}
+
+async function ask(qText) {
+  $("#gout").innerHTML = "<span class=muted>Genie is thinking…</span>";
+  try {
+    const r = await api("/api/genie", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: qText, conversation_id: convo }) });
+    convo = r.conversation_id;
+    const tbl = r.columns.length ? "<table><tr>" + r.columns.map(c => `<th>${c}</th>`).join("") + "</tr>" + r.rows.map(row => "<tr>" + row.map(v => `<td>${v ?? ""}</td>`).join("") + "</tr>").join("") + "</table>" : "";
+    $("#gout").innerHTML = (r.text ? `<p>${r.text}</p>` : "") + (r.description ? `<p class=muted>${r.description}</p>` : "") + tbl + (r.sql ? `<details style="margin-top:8px"><summary class=muted>Show the SQL Genie ran</summary><pre>${r.sql}</pre></details>` : "");
+  } catch (e) { $("#gout").innerHTML = `<span style="color:var(--high)">${e.message}</span>`; }
+}
+$("#gask").onclick = () => ask($("#gq").value);
+$("#gq").onkeydown = e => { if (e.key === "Enter") ask($("#gq").value); };
+document.querySelectorAll(".ex").forEach(a => a.onclick = e => { e.preventDefault(); $("#gq").value = a.textContent; ask(a.textContent); });
+loadKpis().catch(e => $("#kpis").innerHTML = `<div class=card>Could not load KPIs: ${e.message}</div>`);
+</script>
+</body>
+</html>

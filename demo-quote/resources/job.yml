@@ -1,0 +1,92 @@
+resources:
+  jobs:
+    quote_intelligence_e2e:
+      name: northstar-quote-intelligence-e2e
+      description: >
+        Northstar Moving & Storage quote intelligence, end to end: land raw extracts, ingest with Lakeflow,
+        govern in Unity Catalog, train and score the cost-to-serve model, publish the review queue to Lakebase.
+        SYNTHETIC DATA ONLY.
+      tags:
+        project: quote_intelligence
+        synthetic_data: "true"
+      max_concurrent_runs: 1
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: mode
+          default: backfill
+        - name: as_of
+          default: ${var.as_of}
+      environments:
+        - environment_key: py
+          spec:
+            client: "4"
+            dependencies:
+              - pandas==2.2.3
+              - numpy==1.26.4
+        - environment_key: ml
+          spec:
+            client: "4"
+            dependencies:
+              - mlflow==3.1.0
+              - databricks-sdk==0.123.0
+              - xgboost==2.1.3
+              - scikit-learn==1.5.2
+              - pandas==2.2.3
+              - numpy==1.26.4
+      tasks:
+        - task_key: setup_catalog
+          description: Schemas, landing volume, PII mask and region row-filter functions.
+          notebook_task:
+            notebook_path: ../src/notebooks/00_setup_catalog.py
+          environment_key: py
+
+        - task_key: generate_raw_data
+          description: Land synthetic source-system extracts in the landing volume.
+          depends_on: [{task_key: setup_catalog}]
+          notebook_task:
+            notebook_path: ../src/notebooks/01_generate_raw_data.py
+          environment_key: py
+
+        - task_key: ingest_pipeline
+          description: Lakeflow Declarative Pipeline, bronze -> silver -> gold with expectations.
+          depends_on: [{task_key: generate_raw_data}]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.moves_pipeline.id}
+
+        - task_key: semantic_layer
+          description: Apply the governed metric view shared by Genie and the app.
+          depends_on: [{task_key: ingest_pipeline}]
+          notebook_task:
+            notebook_path: ../src/notebooks/05_semantic_layer.py
+          environment_key: py
+
+        - task_key: retrain_check
+          description: Retrain on backfill (and weekly) runs; daily incremental runs only rescore with the current @champion.
+          depends_on: [{task_key: ingest_pipeline}]
+          condition_task:
+            op: EQUAL_TO
+            left: "{{job.parameters.mode}}"
+            right: backfill
+
+        - task_key: train_cost_model
+          description: Train cost-to-serve model vs the estimator baseline; gate and register @champion in UC.
+          depends_on: [{task_key: retrain_check, outcome: "true"}]
+          notebook_task:
+            notebook_path: ../src/notebooks/02_train_cost_model.py
+          environment_key: ml
+
+        - task_key: score_and_explain
+          description: Score open quotes with @champion, SHAP cost drivers, ai_query estimator notes -> review queue.
+          depends_on: [{task_key: train_cost_model}, {task_key: ingest_pipeline}]
+          run_if: NONE_FAILED
+          notebook_task:
+            notebook_path: ../src/notebooks/03_score_and_explain.py
+          environment_key: ml
+
+        - task_key: governance
+          description: Classification tags, then tests that masks, row filters, grants and lineage are in force.
+          depends_on: [{task_key: score_and_explain}]
+          notebook_task:
+            notebook_path: ../src/notebooks/04_governance.py
+          environment_key: py

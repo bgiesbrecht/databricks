@@ -1,0 +1,16 @@
+resources:
+  pipelines:
+    moves_pipeline:
+      name: northstar-moves-pipeline
+      catalog: ${var.catalog}
+      schema: moves
+      serverless: true
+      continuous: false
+      photon: true
+      channel: CURRENT
+      configuration:
+        raw_path: /Volumes/${var.catalog}/landing/raw
+        catalog: ${var.catalog}
+      libraries:
+        - glob:
+            include: ../src/pipeline/**
