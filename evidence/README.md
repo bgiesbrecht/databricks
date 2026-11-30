@@ -6,10 +6,12 @@ No other edits were made to outputs.
 
 | File | What it proves | Produced by |
 |---|---|---|
+| [`one_quote_journey.md`](one_quote_journey.md) | **Integration:** one quote traced with live queries through every layer, from raw file → bronze → silver (masked) → gold → ML score → AI note → Lakebase → analyst decision → UC history → Genie answer | `scripts/trace_quote_journey.py` |
 | [`runs/job_run_summary.md`](runs/job_run_summary.md) | The full end-to-end Lakeflow Job (backfill) ran green: task list, results, durations | `scripts/export_run_evidence.py` |
 | [`runs/setup_catalog.md`](runs/setup_catalog.md) | UC schemas, volume, PII mask function, region row-filter function and access map created | same, from the executed notebook |
 | [`runs/generate_raw_data.md`](runs/generate_raw_data.md) | Synthetic extracts landed (files and rows per source), the planted defects, and the ground-truth profile of the problem | same |
 | [`pipeline_run.md`](pipeline_run.md) | Lakeflow pipeline: update history, row counts per layer, **expectation pass/fail per rule**, incremental ingestion per update | `scripts/collect_evidence.py` (event log) |
+| [`runs/semantic_layer.md`](runs/semantic_layer.md) | Job task that applies the governed metric view, and its yearly KPIs (the same numbers the app and Genie show) | exported notebook (task run on its own after being added to the job) |
 | [`runs/train_cost_model.md`](runs/train_cost_model.md) | Baseline vs ridge vs XGBoost on a time-based hold-out, the promotion gate decision, UC registration with aliases, error by survey type | exported notebook |
 | [`runs/score_and_explain.md`](runs/score_and_explain.md) | Open quotes scored by `@champion`, SHAP cost drivers, `ai_query` notes, the `MERGE` into the review queue, Lakebase sync triggered | exported notebook |
 | [`runs/governance.md`](runs/governance.md) | Governed tags; **PII masked** for a non-member; row-filter outcomes per principal; effective grants (the app's service principal `0b936…` has none on silver); lineage from files to Lakebase | exported notebook |

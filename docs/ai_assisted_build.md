@@ -65,7 +65,9 @@ model, the model design and promotion gate, the risk tiers, the Lakebase loop, t
 | 9 | Assumed the Lakebase app resource injects the endpoint path | App startup log | Set explicitly in `app.yaml` |
 | 10 | Enabled Lakehouse Sync before the source table had `REPLICA IDENTITY FULL`; the table was skipped permanently | `wal2delta.tables` status | Added to the app's startup DDL; recreated the sync config |
 | 11 | Business claims drafted before checking: "11 high-risk quotes a day" (actually 7), "$8.3M a year" (peak-window annualization; $6.3M at full-year rate), "quarantined" (rows are dropped, not quarantined) | Verifying each claim with a query | Corrected in the README and deck; the difference is explained in the design decisions |
-| 12 | A test decision was entered with a note that didn't match the quote (said "corporate account" on a private move) | Reading the evidence back | Appended a correcting decision; the log stays append-only, as an audit trail should |
+| 12 | Two test decisions were entered with notes that didn't match the quote ("corporate account" on a private move; "3br, re-surveyed by video" on a 4br+ move with no re-survey) | Reading the evidence back, including the one-quote trace | Appended correcting decisions; the log stays append-only, as an audit trail should |
+| 13 | Once a quote had a correction, Genie's instructions ("one decision per insert row") would double-count repriced revenue | Reasoning about the append-only log after #12 | Instruction changed to "current decision = highest decision_id per quote"; Genie now generates that CTE and matches the app ($11,424) |
+| 14 | The metric view was applied by a local script, outside the job | Reviewing "layers present but not connected" | Moved into the job as task `semantic_layer`; only the one-time Genie and Lakebase setup stays scripted |
 
 ## Key prompts (paraphrased) that shaped the build
 

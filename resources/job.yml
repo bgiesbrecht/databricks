@@ -54,6 +54,13 @@ resources:
           pipeline_task:
             pipeline_id: ${resources.pipelines.moves_pipeline.id}
 
+        - task_key: semantic_layer
+          description: Apply the governed metric view shared by Genie and the app.
+          depends_on: [{task_key: ingest_pipeline}]
+          notebook_task:
+            notebook_path: ../src/notebooks/05_semantic_layer.py
+          environment_key: py
+
         - task_key: retrain_check
           description: Retrain on backfill (and weekly) runs; daily incremental runs only rescore with the current @champion.
           depends_on: [{task_key: ingest_pipeline}]

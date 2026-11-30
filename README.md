@@ -38,6 +38,24 @@ stairs and long carries, and assumes a stale diesel price. Leakage grows every y
 4. **Answers questions in plain English** with a Genie Agent over the same governed metrics ("Which branches under-quote most?",
    "How much did repricing add?").
 
+## One quote, every layer
+
+The layers are one system: the same record flows through all of them. Quote `Q-0084141`, a phone-surveyed Phoenix interstate
+move, traced with live queries in [`evidence/one_quote_journey.md`](evidence/one_quote_journey.md):
+
+| # | Layer | What happened to `Q-0084141` |
+|---|---|---|
+| 1 | Landing volume (raw file) | Booking arrives in `moves_2026_11.json`: 4br+, 7,070 lb surveyed by **phone**, 2 flights of stairs, 1,861 miles |
+| 2 | **Lakeflow** bronze | Ingested by Auto Loader with `_source_file` lineage |
+| 3 | Silver, **Unity Catalog** | Passes expectations; customer name, email and phone **masked** (`***redacted-…`) |
+| 4 | Gold | Joined to its quote ($9,859 planned cost, $11,792 binding price), branch labor rate and that week's diesel ($4.89) |
+| 5 | **ML** (`@champion` v2) | Predicted cost to serve **$14,444**: a −22.5% margin at the quoted price. Drivers: distance +$1,798, home size +$1,132, survey method +$997 |
+| 6 | **GenAI** (`ai_query`) | Three-sentence note to the estimator recommending $18,758 |
+| 7 | **Lakebase** | Same row served from Postgres to the app |
+| 8 | **Databricks App** | Analyst **reprices to $17,500** (below the recommendation, to protect close rate); written to Lakebase |
+| 9 | Back in Unity Catalog | Decision lands in `lb_quote_decisions_history` through Lakehouse Sync about 0.5 s later |
+| 10 | **Genie Agent** | "What did pricing decide on Q-0084141?" → "Repriced from $11,792 to $17,500 (+$5,708); model predicts $14,444." |
+
 ## Architecture: one integrated data journey
 
 ```mermaid
@@ -72,7 +90,7 @@ flowchart LR
 | **Unity Catalog**: govern | PII column masks and region row filter in the pipeline DDL; functions in [`00_setup_catalog.py`](src/notebooks/00_setup_catalog.py); tags and tests in [`04_governance.py`](src/notebooks/04_governance.py); least-privilege grants in [`setup_serving.sh`](scripts/setup_serving.sh) | [`evidence/runs/governance.md`](evidence/runs/governance.md): masked output, filter results, grants, lineage |
 | **Lakebase**: operational serving | Synced review queue, app-owned `pricing.quote_decisions`, Lakehouse Sync back to UC ([`setup_serving.sh`](scripts/setup_serving.sh), [`app/app.py`](app/app.py)) | [`evidence/lakebase.md`](evidence/lakebase.md): sync status, Postgres queries with latency, decisions round-trip |
 | **ML / GenAI**: make it intelligent | [`02_train_cost_model.py`](src/notebooks/02_train_cost_model.py) (MLflow, UC registry, gate); [`03_score_and_explain.py`](src/notebooks/03_score_and_explain.py) (SHAP and `ai_query`) | [`evidence/runs/train_cost_model.md`](evidence/runs/train_cost_model.md), [`evidence/runs/score_and_explain.md`](evidence/runs/score_and_explain.md) |
-| **Genie Agent**: natural language | Metric view [`src/semantic/quote_accuracy_metrics.sql`](src/semantic/quote_accuracy_metrics.sql); agent definition [`src/semantic/genie_agent.py`](src/semantic/genie_agent.py) | [`evidence/genie_transcripts.md`](evidence/genie_transcripts.md): 6 benchmark questions, answers and generated SQL |
+| **Genie Agent**: natural language | Metric view [`src/semantic/quote_accuracy_metrics.sql`](src/semantic/quote_accuracy_metrics.sql) (applied by job task [`05_semantic_layer.py`](src/notebooks/05_semantic_layer.py)); agent definition [`src/semantic/genie_agent.py`](src/semantic/genie_agent.py) | [`evidence/genie_transcripts.md`](evidence/genie_transcripts.md): 6 benchmark questions, answers and generated SQL |
 | **Databricks App**: surface it | [`app/`](app): FastAPI backend and one HTML page (Overview, Review queue, Ask Genie) | [`evidence/app_api.md`](evidence/app_api.md): live API responses, including a decision write-back |
 
 ## Decisions and trade-offs (short version)
@@ -93,7 +111,7 @@ build it, including where it was wrong: [`docs/ai_assisted_build.md`](docs/ai_as
 
 ```
 databricks.yml, resources/      Declarative Automation Bundle: the Lakeflow pipeline and the end-to-end Lakeflow Job
-src/notebooks/                  00 setup UC · 01 generate raw data · 02 train · 03 score + explain · 04 governance
+src/notebooks/                  00 setup UC · 01 generate raw data · 02 train · 03 score + explain · 04 governance · 05 metric view
 src/pipeline/                   01_bronze.sql · 02_silver.sql · 03_gold.sql  (Lakeflow Declarative Pipeline)
 src/semantic/                   metric view + Genie Agent definition (as code)
 app/                            Databricks App (FastAPI + static HTML), Lakebase read/write, Genie Conversation API
@@ -106,23 +124,35 @@ docs/                           design decisions, executive deck, demo talk trac
 
 Requirements: Databricks CLI ≥ 1.18, a workspace with serverless compute, Lakebase, Genie and Apps, and a catalog you own.
 
+**One-time setup** (infrastructure that the daily flow then uses):
+
 ```bash
 uv venv .venv && uv pip install -r requirements-dev.txt          # local helpers (databricks-sdk, psycopg)
-databricks bundle deploy -t dev -p <profile>                      # pipeline + job
-databricks bundle run quote_intelligence_e2e -t dev -p <profile>  # setup → data → pipeline → train → score → governance
-.venv/bin/python scripts/deploy_semantic_layer.py --profile <profile> --no-decisions   # metric view + Genie Agent (first time)
+databricks bundle deploy -t dev -p <profile>                      # Lakeflow pipeline + Lakeflow Job
+databricks bundle run quote_intelligence_e2e -t dev -p <profile>  # first full run (backfill)
+.venv/bin/python scripts/deploy_semantic_layer.py --profile <profile> --no-decisions   # create the Genie Agent
 scripts/setup_serving.sh <profile>                                # Lakebase project, synced table, app, grants, deploy
 databricks postgres create-cdf-config projects/northstar-pricing/branches/production/databases/databricks-postgres \
   relocation_demo intel pricing --cdf-config-id pricing_decisions -p <profile>  # Lakehouse Sync (after first app start)
-.venv/bin/python scripts/deploy_semantic_layer.py --profile <profile> --benchmark      # add decisions history to Genie, run benchmark
+.venv/bin/python scripts/deploy_semantic_layer.py --profile <profile> --benchmark      # add decisions to Genie, run benchmark
 ```
 
-Daily operation is one job run: `mode=incremental` lands the next day's extracts, the pipeline ingests only new files, the
-model rescores open quotes, only *new* at-risk quotes are sent to the LLM, and the change set syncs to Lakebase.
+**The daily flow is one Lakeflow Job**, end to end:
+
+```
+setup_catalog → generate_raw_data → ingest_pipeline ─┬→ semantic_layer (metric view)
+                                                     └→ retrain_check ─(backfill only)→ train_cost_model
+                                                                     └────────────────→ score_and_explain → governance
+                                     score_and_explain: score → SHAP → ai_query notes → MERGE queue → trigger Lakebase sync
+```
 
 ```bash
 databricks bundle run quote_intelligence_e2e -t dev -p <profile> --params mode=incremental
 ```
+
+`mode=incremental` lands the next day's extracts. The pipeline ingests only the new files, the current `@champion` rescores
+open quotes, only *new* at-risk quotes go to the LLM, and the change set syncs to Lakebase. From then on the app and Genie
+see the new queue, and analyst decisions flow back to Unity Catalog continuously.
 
 ## Results at a glance
 

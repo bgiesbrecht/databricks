@@ -15,7 +15,7 @@ Rows in the Delta source: **557**. Rows in Postgres:
 |---|---|---|
 | 557 | 232 | 325 |
 
-_query time 171.7 ms_
+_query time 158.9 ms_
 
 ## 2. The app's hot path: the ranked review queue (point query by tier)
 
@@ -27,7 +27,7 @@ _query time 171.7 ms_
 | Q-0080333 | Northstar Houston | phone | 14685.0 | 15708.0 | -7.0 | 20400.0 |
 | Q-0084580 | Northstar Pittsburgh | in_home | 13317.0 | 13928.0 | -4.6 | 18089.0 |
 
-_query time 82.8 ms_
+_query time 78.5 ms_
 
 ## 3. Analyst decisions written by the app (Postgres table owned by the app's service principal)
 
@@ -38,20 +38,21 @@ _query time 82.8 ms_
 | 3 | Q-0080333 | reprice | 14684.70 | 20400.22 | 1 | <redacted-email> | 2026-11-25 23:09:53.034257+00:00 |
 | 4 | Q-0084662 | keep_price | 25359.44 | 25359.44 | 2 | <redacted-email> | 2026-11-25 23:41:02.772658+00:00 |
 | 5 | Q-0084662 | escalate | 25359.44 | 25359.44 | 2 | <redacted-email> | 2026-11-25 23:41:31.115474+00:00 |
+| 6 | Q-0084141 | reprice | 11791.51 | 17500.00 | 2 | <redacted-email> | 2026-11-30 18:08:17.967243+00:00 |
 
-_query time 85.3 ms_
+_query time 81.5 ms_
 
 | table_name | replica_identity |
 |---|---|
 | quote_decisions | full |
 
-_query time 82.5 ms_
+_query time 79.6 ms_
 
 | status | status_detail | committed_lsn |
 |---|---|---|
-| STREAMING |  | 0/21DCD48 |
+| STREAMING |  | 0/27E7340 |
 
-_query time 80.8 ms_
+_query time 78.3 ms_
 
 ## 4. Lakehouse Sync: the same decisions, back in Unity Catalog as CDC history
 
@@ -62,6 +63,7 @@ _query time 80.8 ms_
 | insert | 3 | Q-0080333 | reprice | 14684.70 | 20400.22 | <redacted-email> | 2026-11-25T23:09:53.034Z | 2026-11-25T23:20:56.611 |
 | insert | 4 | Q-0084662 | keep_price | 25359.44 | 25359.44 | <redacted-email> | 2026-11-25T23:41:02.772Z | 2026-11-25T23:41:03.277 |
 | insert | 5 | Q-0084662 | escalate | 25359.44 | 25359.44 | <redacted-email> | 2026-11-25T23:41:31.115Z | 2026-11-25T23:41:31.126 |
+| insert | 6 | Q-0084141 | reprice | 11791.51 | 17500.00 | <redacted-email> | 2026-11-30T18:08:17.967Z | 2026-11-30T18:08:18.435 |
 
 From here Genie answers "how much did repricing add?" (see `genie_transcripts.md`), and the decisions are available as labels for the next model version.
 

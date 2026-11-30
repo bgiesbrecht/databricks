@@ -28,7 +28,11 @@ TEXT_INSTRUCTIONS = [
     "Margin leakage = cost overrun above the estimator's planned cost, floored at zero per move. Company gross margin target is 23%.",
     "For open quotes (moves that have not happened yet) use quote_risk_scores: predicted_cost comes from the ML model, "
     "margin_at_risk is predicted cost above the estimate, risk_tier is high (predicted margin < 5%), medium (< 12%) or low.",
-    "For decisions the pricing team made in the review app, use lb_quote_decisions_history (Lakehouse Sync CDC history of the app's pricing.quote_decisions table; one decision per insert row, use rows where _pg_change_type = 'insert'). action is reprice, keep_price or escalate; added revenue from a reprice = final_price - quoted_price.",
+    "For decisions the pricing team made in the review app, use lb_quote_decisions_history (Lakehouse Sync CDC history of the "
+    "app's pricing.quote_decisions table; use rows where _pg_change_type = 'insert'). The log is append-only and a quote can have "
+    "several entries (for example a correction), so the CURRENT decision for a quote is its row with the highest decision_id. "
+    "Count quotes and revenue from current decisions only, never from every row. action is reprice, keep_price or escalate; "
+    "added revenue from a reprice = final_price - quoted_price.",
     "Present money as USD with no decimals and rates as percentages with one decimal. When asked about 'this year' use the "
     "latest year in the data. When the user says 'virtual' they mean survey_type = 'virtual_video'.",
 ]
