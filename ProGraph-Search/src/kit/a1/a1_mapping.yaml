@@ -1,0 +1,143 @@
+# Pattern A1: the TPC-H graph (rdfh IRIs and property names) extended with the documents as data.
+# The TPC-H part names its nodes as ProGraph's rdfh mapping does (http://lod2.eu/schemas/rdfh/<table>/<key>,
+# classes rdfh:<table>) and its properties by rdfh's names. A YAML mapping mints every predicate under one
+# vocab_iri, so relationships are camel-cased (L_HAS_ORDER is rdfh:lHasOrder, not rdfh:l_has_order) and the
+# document properties sit under rdfh: too.
+#
+# Variables: tpch is the schema of the TPC-H tables, kit the schema of the kit tables (doc_fields,
+# doc_lines, customer_ka, supplier_n). Locally both are DuckDB's main; on Databricks, e.g.
+# tpch: samples.tpch_sf100 and kit: <catalog>.<schema>.
+version: "1.0"
+graph:
+  name: tpch_documents_a1
+variables:
+  tpch: main
+  kit: main
+sources:
+  customer: {table: "${var.kit}.customer_ka"}     # customer + company_name + key_account (a1_doc_fields.sql)
+  supplier: {table: "${var.kit}.supplier_n"}      # supplier + company_name
+  orders: {table: "${var.tpch}.orders"}
+  lineitem: {table: "${var.tpch}.lineitem"}
+  part: {table: "${var.tpch}.part"}
+  partsupp: {table: "${var.tpch}.partsupp"}
+  nation: {table: "${var.tpch}.nation"}
+  region: {table: "${var.tpch}.region"}
+  doc_fields: {table: "${var.kit}.doc_fields"}
+  doc_lines: {table: "${var.kit}.doc_lines"}
+
+nodes:
+  - label: Customer
+    source: customer
+    id_column: c_custkey
+    iri_template: "http://lod2.eu/schemas/rdfh/customer/{c_custkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#customer"
+    keys: trusted
+    properties: {c_name: c_name, c_mktsegment: c_mktsegment, c_acctbal: c_acctbal, company_name: company_name,
+                 key_account: key_account}
+  - label: Orders
+    source: orders
+    id_column: o_orderkey
+    iri_template: "http://lod2.eu/schemas/rdfh/orders/{o_orderkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#orders"
+    keys: trusted
+    properties: {o_orderstatus: o_orderstatus, o_ordertotalprice: o_totalprice, o_orderdate: o_orderdate,
+                 o_orderpriority: o_orderpriority, o_clerk: o_clerk}
+  - label: Lineitem
+    source: lineitem
+    id_column: [l_orderkey, l_linenumber]
+    iri_template: "http://lod2.eu/schemas/rdfh/lineitem/{l_orderkey}_{l_linenumber}"
+    class_iri: "http://lod2.eu/schemas/rdfh#lineitem"
+    keys: trusted
+    properties: {l_linequantity: l_quantity, l_lineextendedprice: l_extendedprice, l_linediscount: l_discount,
+                 l_linetax: l_tax, l_returnflag: l_returnflag, l_linestatus: l_linestatus, l_shipdate: l_shipdate,
+                 l_commitdate: l_commitdate, l_receiptdate: l_receiptdate, l_shipmode: l_shipmode,
+                 l_shipinstruct: l_shipinstruct}
+  - label: Part
+    source: part
+    id_column: p_partkey
+    iri_template: "http://lod2.eu/schemas/rdfh/part/{p_partkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#part"
+    keys: trusted
+    properties: {p_name: p_name, p_mfgr: p_mfgr, p_brand: p_brand, p_type: p_type, p_size: p_size,
+                 p_container: p_container, p_retailprice: p_retailprice}
+  - label: Partsupp
+    source: partsupp
+    id_column: [ps_partkey, ps_suppkey]
+    iri_template: "http://lod2.eu/schemas/rdfh/partsupp/{ps_partkey}_{ps_suppkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#partsupp"
+    keys: trusted
+    properties: {ps_availqty: ps_availqty, ps_supplycost: ps_supplycost}
+  - label: Supplier
+    source: supplier
+    id_column: s_suppkey
+    iri_template: "http://lod2.eu/schemas/rdfh/supplier/{s_suppkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#supplier"
+    keys: trusted
+    properties: {s_name: s_name, s_acctbal: s_acctbal, company_name: company_name}
+  - label: Nation
+    source: nation
+    id_column: n_nationkey
+    iri_template: "http://lod2.eu/schemas/rdfh/nation/{n_nationkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#nation"
+    keys: trusted
+    properties: {n_name: n_name}
+  - label: Region
+    source: region
+    id_column: r_regionkey
+    iri_template: "http://lod2.eu/schemas/rdfh/region/{r_regionkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#region"
+    keys: trusted
+    properties: {r_name: r_name}
+  # One node per document: its type, date and title, and the facts only the documents hold.
+  - label: Document
+    source: doc_fields
+    id_column: doc_id
+    iri_template: "http://example.org/arvenholt/doc/{doc_id}"
+    class_iri: "http://example.org/arvenholt#Document"
+    keys: trusted
+    properties: {doc_type: doc_type, doc_date: doc_date, title: title, doc_number: doc_number,
+                 amount: amount, amount_claimed: amount_claimed, event_type: event_type, port: port,
+                 event_start: event_start, event_end: event_end, material: material, brand: brand,
+                 period_from: period_from, period_to: period_to, effective_date: effective_date,
+                 deadline: deadline, carrier: carrier, vessel: vessel, complaint_code: complaint_code,
+                 complaint: complaint, sentiment: sentiment, reason: reason,
+                 order_method: order_method, cust_method: cust_method, supp_method: supp_method}
+
+relationships:
+  - {type: C_HAS_NATION, source: customer, start_node: {label: Customer, column: c_custkey}, end_node: {label: Nation, column: c_nationkey}}
+  - {type: O_HAS_CUSTOMER, source: orders, start_node: {label: Orders, column: o_orderkey}, end_node: {label: Customer, column: o_custkey}}
+  - type: L_HAS_ORDER
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Orders, column: l_orderkey}
+  - type: L_HAS_PART
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Part, column: l_partkey}
+  - type: L_HAS_SUPPLIER
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Supplier, column: l_suppkey}
+  - type: PS_HAS_PART
+    source: partsupp
+    start_node: {label: Partsupp, column: [ps_partkey, ps_suppkey]}
+    end_node: {label: Part, column: ps_partkey}
+  - type: PS_HAS_SUPPLIER
+    source: partsupp
+    start_node: {label: Partsupp, column: [ps_partkey, ps_suppkey]}
+    end_node: {label: Supplier, column: ps_suppkey}
+  - {type: S_HAS_NATION, source: supplier, start_node: {label: Supplier, column: s_suppkey}, end_node: {label: Nation, column: s_nationkey}}
+  - {type: N_HAS_REGION, source: nation, start_node: {label: Nation, column: n_nationkey}, end_node: {label: Region, column: n_regionkey}}
+  # The documents' edges. A NULL key (an unresolved reference) gives no edge.
+  - {type: ABOUT_ORDER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Orders, column: order_key}}
+  - {type: ABOUT_CUSTOMER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Customer, column: cust_key}}
+  - {type: ABOUT_SUPPLIER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Supplier, column: supp_key}}
+  - {type: ABOUT_NATION, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Nation, column: event_nation_key}}
+  - type: ABOUT_LINEITEM
+    source: doc_lines
+    start_node: {label: Document, column: doc_id}
+    end_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+
+rdf:
+  vocab_iri: "http://lod2.eu/schemas/rdfh#"
+  auto_generate: true

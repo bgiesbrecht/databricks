@@ -1,0 +1,49 @@
+# ProGraph-Search: documents beside TPC-H, searched and queried as one graph.
+# Deploy:  databricks bundle deploy -t dev --var warehouse_id=<id>
+# Set up:  databricks bundle run -t dev prograph_search_setup
+# Run:     databricks bundle run -t dev prograph_search_notebooks
+bundle:
+  name: prograph-search
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Catalog the kit's schema is made in (you need CREATE SCHEMA on it)
+    default: main
+  schema:
+    description: Schema made for the kit's tables, Volume and index
+    default: prograph_search
+  volume:
+    description: Volume in that schema for the wheels and staged data
+    default: kit
+  tpch:
+    description: TPC-H SF100 schema the documents were written over
+    default: samples.tpch_sf100
+  warehouse_id:
+    description: Serverless SQL warehouse the graph queries run on (Lakehouse RT has no vector_search)
+  vs_endpoint:
+    description: Vector Search endpoint for the chunks index (made by setup if missing)
+    default: prograph_search_vs
+  vs_index:
+    description: Vector Search index over the chunks; empty means <catalog>.<schema>.doc_chunks_idx of the schema deployed
+    default: ""
+  embedding_endpoint:
+    description: Embedding model the index embeds the chunks and queries with
+    default: databricks-gte-large-en
+  extraction:
+    description: "precomputed: load the fields read from the documents; ai_functions: read them again with ai_extract"
+    default: precomputed
+  wheels_url:
+    description: Where setup fetches wheels.zip (ProGraph and the dependencies serverless lacks); empty if uploaded by hand
+    default: https://github.com/bgiesbrecht/databricks/releases/download/prograph-search-675a293/wheels.zip
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}

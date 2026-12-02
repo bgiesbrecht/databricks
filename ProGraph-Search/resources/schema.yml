@@ -1,0 +1,12 @@
+resources:
+  schemas:
+    kit:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: "ProGraph-Search kit, synthetic documents over TPC-H with their fields and chunks"
+  volumes:
+    kit_volume:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.kit.name}
+      name: ${var.volume}
+      volume_type: MANAGED

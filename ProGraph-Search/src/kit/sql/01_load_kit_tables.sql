@@ -1,0 +1,23 @@
+-- Load the kit's Parquet files into tables. Upload the kit's wordlists/, data/focus/ and out/pilot/ to {volume} first.
+CREATE OR REPLACE TABLE {kit}.wl_customer_root AS SELECT * FROM read_files('{volume}/wordlists/wl_customer_root.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_supplier_root AS SELECT * FROM read_files('{volume}/wordlists/wl_supplier_root.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_nation_city AS SELECT * FROM read_files('{volume}/wordlists/wl_nation_city.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_nation_suffix AS SELECT * FROM read_files('{volume}/wordlists/wl_nation_suffix.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_nation_tld AS SELECT * FROM read_files('{volume}/wordlists/wl_nation_tld.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_first_name AS SELECT * FROM read_files('{volume}/wordlists/wl_first_name.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_last_name AS SELECT * FROM read_files('{volume}/wordlists/wl_last_name.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_segment_descriptor AS SELECT * FROM read_files('{volume}/wordlists/wl_segment_descriptor.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_supplier_line AS SELECT * FROM read_files('{volume}/wordlists/wl_supplier_line.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_brand AS SELECT * FROM read_files('{volume}/wordlists/wl_brand.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_manufacturer AS SELECT * FROM read_files('{volume}/wordlists/wl_manufacturer.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_type_grade AS SELECT * FROM read_files('{volume}/wordlists/wl_type_grade.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_container_size AS SELECT * FROM read_files('{volume}/wordlists/wl_container_size.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.wl_part_noun AS SELECT * FROM read_files('{volume}/wordlists/wl_part_noun.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.focus_customers AS SELECT * FROM read_files('{volume}/data/focus/focus_customers.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.focus_suppliers AS SELECT * FROM read_files('{volume}/data/focus/focus_suppliers.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.focus_orders AS SELECT * FROM read_files('{volume}/data/focus/focus_orders.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.focus_lineitems AS SELECT * FROM read_files('{volume}/data/focus/focus_lineitems.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.documents AS SELECT * FROM read_files('{volume}/out/pilot/documents.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.ground_truth AS SELECT * FROM read_files('{volume}/out/pilot/ground_truth.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.fictional_manifest AS SELECT * FROM read_files('{volume}/out/pilot/fictional_manifest.parquet', format => 'parquet');
+CREATE OR REPLACE TABLE {kit}.extraction_gold AS SELECT * FROM read_files('{volume}/out/pilot/extraction_gold.parquet', format => 'parquet');
