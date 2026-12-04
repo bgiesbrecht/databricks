@@ -14,7 +14,7 @@ variables:
   tpch: main
   kit: main
 sources:
-  customer: {table: "${var.kit}.customer_ka"}     # customer + company_name + key_account (a1_doc_fields.sql)
+  customer: {table: "${var.kit}.customer_ka"}     # customer + company_name + key_account (notebook 05)
   supplier: {table: "${var.kit}.supplier_n"}      # supplier + company_name
   orders: {table: "${var.tpch}.orders"}
   lineitem: {table: "${var.tpch}.lineitem"}

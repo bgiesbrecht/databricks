@@ -2,7 +2,7 @@
 SPARQL query over TPC-H (rdfh vocabulary, ProGraph's TPC-H SPARQL mapping) filled from the hit
 documents' entities and ground-truth facts, and a comparison with the expected answer.
 
-Shared by step4_run.py (warehouse + Vector Search) and step4_expected.py (local DuckDB).
+Shared by step4_run.py (warehouse + Vector Search) and notebook 08.
 """
 import json, os
 from collections import Counter

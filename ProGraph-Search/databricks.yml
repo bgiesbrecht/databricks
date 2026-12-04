@@ -1,7 +1,9 @@
 # ProGraph-Search: documents beside TPC-H, searched and queried as one graph.
+# The notebooks in notebooks/ are the instructions: run 00 to 09 in order (README). The bundle deploys them with
+# two jobs:
 # Deploy:  databricks bundle deploy -t dev --var warehouse_id=<id>
-# Set up:  databricks bundle run -t dev prograph_search_setup
-# Run:     databricks bundle run -t dev prograph_search_notebooks
+# Set up:  databricks bundle run -t dev prograph_search_setup       # notebooks 00 to 05, mode=load: no model calls
+# Run:     databricks bundle run -t dev prograph_search_notebooks   # notebooks 07 and 08
 bundle:
   name: prograph-search
 
@@ -16,7 +18,7 @@ variables:
     description: Schema made for the kit's tables, Volume and index
     default: prograph_search
   volume:
-    description: Volume in that schema for the wheels and staged data
+    description: Volume in that schema for the wheels, the documents and the staged data
     default: kit
   tpch:
     description: TPC-H SF100 schema the documents were written over
@@ -24,20 +26,20 @@ variables:
   warehouse_id:
     description: Serverless SQL warehouse the graph queries run on (Lakehouse RT has no vector_search)
   vs_endpoint:
-    description: Vector Search endpoint for the chunks index (made by setup if missing)
+    description: Vector Search endpoint for the chunks index (made by notebook 03 if missing)
     default: prograph_search_vs
   vs_index:
-    description: Vector Search index over the chunks; empty means <catalog>.<schema>.doc_chunks_idx of the schema deployed
+    description: Vector Search index over the chunks; empty means <catalog>.<schema>.doc_chunks_idx
     default: ""
   embedding_endpoint:
     description: Embedding model the index embeds the chunks and queries with
     default: databricks-gte-large-en
-  extraction:
-    description: "precomputed: load the fields read from the documents; ai_functions: read them again with ai_extract"
-    default: precomputed
   wheels_url:
-    description: Where setup fetches wheels.zip (ProGraph and the dependencies serverless lacks); empty if uploaded by hand
+    description: Where notebook 00 fetches wheels.zip (ProGraph and the dependencies serverless lacks); empty if uploaded by hand
     default: https://github.com/bgiesbrecht/databricks/releases/download/prograph-search-675a293/wheels.zip
+  docs_url:
+    description: Where notebook 01 fetches docs.tgz (the 3,000 document files); empty if uploaded by hand
+    default: https://github.com/bgiesbrecht/databricks/releases/download/prograph-search-675a293/docs.tgz
 
 targets:
   dev:
@@ -46,4 +48,5 @@ targets:
   prod:
     mode: production
     workspace:
-      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+      # One folder per schema, so that two deployments in one workspace (two schemas) keep their own files and state.
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${var.schema}

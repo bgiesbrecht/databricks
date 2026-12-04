@@ -1,7 +1,9 @@
+# The job parameters reach every task as its notebook's widgets. Override them for one run with
+#   databricks bundle run prograph_search_setup --params mode=run,sample=10
 resources:
   jobs:
     prograph_search_setup:
-      name: prograph-search setup
+      name: prograph-search setup (notebooks 00 to 05)
       environments:
         - environment_key: serverless
           spec:
@@ -11,26 +13,42 @@ resources:
         - {name: schema, default: "${resources.schemas.kit.name}"}
         - {name: volume, default: "${resources.volumes.kit_volume.name}"}
         - {name: tpch, default: "${var.tpch}"}
-        - {name: extraction, default: "${var.extraction}"}
+        - {name: warehouse_id, default: "${var.warehouse_id}"}
+        - {name: mode, default: load}
+        - {name: sample, default: all}
         - {name: wheels_url, default: "${var.wheels_url}"}
+        - {name: docs_url, default: "${var.docs_url}"}
         - {name: vs_endpoint, default: "${var.vs_endpoint}"}
         - {name: vs_index, default: "${var.vs_index}"}
         - {name: embedding_endpoint, default: "${var.embedding_endpoint}"}
       tasks:
-        - task_key: load_kit
+        - task_key: setup
           environment_key: serverless
-          notebook_task: {notebook_path: ../src/setup/01_load_kit.py}
-        - task_key: wheels
+          notebook_task: {notebook_path: ../notebooks/00_setup.py}
+        - task_key: documents
+          depends_on: [{task_key: setup}]
           environment_key: serverless
-          notebook_task: {notebook_path: ../src/setup/02_wheels.py}
-        - task_key: vector_index
-          depends_on: [{task_key: load_kit}]
+          notebook_task: {notebook_path: ../notebooks/01_documents.py}
+        - task_key: parse
+          depends_on: [{task_key: documents}]
           environment_key: serverless
-          notebook_task: {notebook_path: ../src/setup/03_vector_index.py}
+          notebook_task: {notebook_path: ../notebooks/02_parse.py}
+        - task_key: chunks_and_index
+          depends_on: [{task_key: parse}]
+          environment_key: serverless
+          notebook_task: {notebook_path: ../notebooks/03_chunks_and_index.py}
           timeout_seconds: 9000
+        - task_key: extract_fields
+          depends_on: [{task_key: chunks_and_index}]
+          environment_key: serverless
+          notebook_task: {notebook_path: ../notebooks/04_extract_fields.py}
+        - task_key: resolve_to_keys
+          depends_on: [{task_key: extract_fields}]
+          environment_key: serverless
+          notebook_task: {notebook_path: ../notebooks/05_resolve_to_keys.py}
 
     prograph_search_notebooks:
-      name: prograph-search notebooks
+      name: prograph-search notebooks (07 and 08)
       environments:
         - environment_key: serverless
           spec:
@@ -44,10 +62,10 @@ resources:
         - {name: vs_endpoint, default: "${var.vs_endpoint}"}
         - {name: vs_index, default: "${var.vs_index}"}
       tasks:
-        - task_key: document_patterns_tpch
+        - task_key: graph
           environment_key: serverless
-          notebook_task: {notebook_path: ../notebooks/document_patterns_tpch.py}
-        - task_key: in_query_search
-          depends_on: [{task_key: document_patterns_tpch}]
+          notebook_task: {notebook_path: ../notebooks/07_graph.py}
+        - task_key: search_then_graph
+          depends_on: [{task_key: graph}]
           environment_key: serverless
-          notebook_task: {notebook_path: ../notebooks/in_query_search.py}
+          notebook_task: {notebook_path: ../notebooks/08_search_then_graph.py}

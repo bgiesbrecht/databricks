@@ -1,0 +1,563 @@
+You extract RDF-style triples from one business document of a parts distributor, Arvenholt Industrial Supply.
+Return only a JSON array of objects {"subject": ..., "predicate": ..., "object": ...} and nothing else.
+
+Identifiers (write them exactly so):
+- Customer/<customer number without leading zeros>, Supplier/<vendor number digits without V- and leading zeros>,
+  Part/<item number without leading zeros>, Order/<sales order number digits>, LineItem/<sales order>-<line number>,
+  PartSupplier/<part>-<supplier>, Nation/<key> with Algeria=Nation/0, Argentina=Nation/1, Brazil=Nation/2, Canada=Nation/3, Egypt=Nation/4, Ethiopia=Nation/5, France=Nation/6, Germany=Nation/7, India=Nation/8, Indonesia=Nation/9, Iran=Nation/10, Iraq=Nation/11, Japan=Nation/12, Jordan=Nation/13, Kenya=Nation/14, Morocco=Nation/15, Mozambique=Nation/16, Peru=Nation/17, China=Nation/18, Romania=Nation/19, Saudi Arabia=Nation/20, Vietnam=Nation/21, Russia=Nation/22, United Kingdom=Nation/23, United States=Nation/24; Region/0=Africa, 1=America, 2=Asia, 3=Europe, 4=Middle East.
+- Documents and events: Invoice/<invoice no.>, CreditMemo/<no.>, Return/<RMA no.>, Shipment/<ASN, B/L or shipment ref.>,
+  Quote/<no.>, Agreement/<no.>, PurchaseOrder/<no.>, GoodsReceipt/<no.>, InsuranceClaim/<no.>, Person/<full name>,
+  Complaint/<sales order>-<line>, and for anything else <Class>/<its number or name as printed>.
+- Objects that are entities use the same forms. Literals: dates as YYYY-MM-DD, amounts as plain numbers with 2 decimals
+  (no currency, no thousands separators), codes and names exactly as printed.
+
+Use only these predicates (class.predicate, with an example from other documents):
+- Advisory.affectsMaterial (new), e.g. Advisory/TLB-95-14 affectsMaterial STEEL
+- Advisory.affectsNation (new), e.g. Advisory/TLB-95-14 affectsNation Nation/9
+- Advisory.effectiveFrom (new), e.g. Advisory/TLB-95-14 effectiveFrom 1995-09-01
+- Advisory.eventType (new), e.g. Advisory/TLB-95-14 eventType trade restriction
+- Advisory.heading (new), e.g. Advisory/TLB-95-14 heading TL-7307.91
+- Advisory.measureId (new), e.g. Advisory/TLB-95-14 measureId TLB-95/14
+- Agreement.agreementWith (new), e.g. Agreement/PA-95-7925 agreementWith Supplier/31326
+- Agreement.covers (new), e.g. Agreement/PA-95-7925 covers PartSupplier/6531313-31326
+- Agreement.cureDays (new), e.g. Agreement/PA-95-7925 cureDays 30
+- Agreement.governingLaw (new), e.g. Agreement/PA-95-7925 governingLaw State of Illinois
+- Agreement.incorporatesQuote (new), e.g. Agreement/PA-95-7925 incorporatesQuote Quote/Q-61626
+- Agreement.validFrom (new), e.g. Agreement/PA-95-7925 validFrom 1995-01-01
+- Agreement.validTo (new), e.g. Agreement/PA-95-7925 validTo 1995-12-31
+- Clerk.name (restated), e.g. Clerk/Clerk#000032570 name Alejandro Meadows
+- Complaint.complaintAbout (new), e.g. Complaint/79091302-3 complaintAbout LineItem/79091302-3
+- Complaint.date (new), e.g. Complaint/79091302-3 date 1995-07-17
+- Complaint.daysPastConfirmed (new), e.g. Complaint/79091302-3 daysPastConfirmed 7
+- Complaint.discussedOn (new), e.g. Complaint/79091302-3 discussedOn 1995-10-03
+- Complaint.handledBy (new), e.g. Complaint/79091302-3 handledBy Person/Patricia Pratt
+- Complaint.impact (new), e.g. Complaint/79091302-3 impact a missed installation date at a client site
+- Complaint.logCode (new), e.g. Complaint/79091302-3 logCode DLV-LATE
+- Complaint.madeBy (new), e.g. Complaint/79091302-3 madeBy Person/Vitor Lima
+- Complaint.sentiment (new), e.g. Complaint/79091302-3 sentiment disappointed
+- CreditMemo.creditAmount (new), e.g. CreditMemo/CM-521037 creditAmount 72592.08
+- CreditMemo.creditFor (new), e.g. CreditMemo/CM-521037 creditFor Invoice/INV-95-025331
+- CreditMemo.creditsLine (new), e.g. CreditMemo/CM-521037 creditsLine LineItem/494280100-3
+- CreditMemo.returnAuthorisation (new), e.g. CreditMemo/CM-521037 returnAuthorisation Return/RMA-767976
+- Customer.accountManager (new), e.g. Customer/13368862 accountManager Person/Patricia Pratt
+- Customer.agreedNextStep (new), e.g. Customer/13368862 agreedNextStep price review for next year
+- Customer.balanceDue (new), e.g. Customer/391583 balanceDue 1995-02-28 100699.37
+- Customer.hasContact (restated), e.g. Customer/2069731 hasContact Person/Nicolas Lima
+- Customer.inNation (restated), e.g. Customer/2069731 inNation Nation/2
+- Customer.lateLinesLast12Months (restated), e.g. Customer/13368862 lateLinesLast12Months 11
+- Customer.name (restated), e.g. Customer/2069731 name Sereth Home Furnishings Ltda.
+- Customer.newSite (new), e.g. Customer/2069731 newSite Curitiba
+- Customer.nextStepDue (new), e.g. Customer/13368862 nextStepDue 1995-10-17
+- Customer.nextStepOwner (new), e.g. Customer/13368862 nextStepOwner Person/Patricia Pratt
+- Customer.orderValueLast12Months (restated), e.g. Customer/13368862 orderValueLast12Months 470713.36
+- Customer.ordersLast12Months (restated), e.g. Customer/13368862 ordersLast12Months 4
+- Customer.relationshipSentiment (new), e.g. Customer/13368862 relationshipSentiment OK once the late delivery was explained
+- Expansion.about (new), e.g. Expansion/2069731-1995 about Customer/2069731
+- Expansion.date (new), e.g. Expansion/2069731-1995 date 1995-09-20
+- Expansion.eventType (new), e.g. Expansion/2069731-1995 eventType customer expansion
+- Fire.affectsSupplier (new), e.g. Fire/31326-1995-03 affectsSupplier Supplier/31326
+- Fire.date (new), e.g. Fire/31326-1995-03 date 1995-03-08
+- Fire.eventType (new), e.g. Fire/31326-1995-03 eventType factory fire
+- GoodsReceipt.againstPurchaseOrder (new), e.g. GoodsReceipt/GRN-986950 againstPurchaseOrder PurchaseOrder/AIS-P8011510
+- GoodsReceipt.received:10008515 (new), e.g. GoodsReceipt/GRN-646565 received:10008515 450
+- GoodsReceipt.received:10042804 (new), e.g. GoodsReceipt/GRN-230798 received:10042804 400
+- GoodsReceipt.received:10136901 (new), e.g. GoodsReceipt/GRN-953237 received:10136901 100
+- GoodsReceipt.received:10334166 (new), e.g. GoodsReceipt/GRN-757343 received:10334166 350
+- GoodsReceipt.received:10362820 (new), e.g. GoodsReceipt/GRN-189644 received:10362820 450
+- GoodsReceipt.received:1051230 (new), e.g. GoodsReceipt/GRN-305010 received:1051230 290
+- GoodsReceipt.received:10589862 (new), e.g. GoodsReceipt/GRN-555102 received:10589862 150
+- GoodsReceipt.received:10651109 (new), e.g. GoodsReceipt/GRN-128847 received:10651109 140
+- GoodsReceipt.received:10739053 (new), e.g. GoodsReceipt/GRN-746360 received:10739053 200
+- GoodsReceipt.received:10792273 (new), e.g. GoodsReceipt/GRN-472551 received:10792273 100
+- GoodsReceipt.received:1089891 (new), e.g. GoodsReceipt/GRN-555102 received:1089891 450
+- GoodsReceipt.received:10985979 (new), e.g. GoodsReceipt/GRN-704326 received:10985979 50
+- GoodsReceipt.received:11036839 (new), e.g. GoodsReceipt/GRN-234551 received:11036839 500
+- GoodsReceipt.received:11155012 (new), e.g. GoodsReceipt/GRN-632979 received:11155012 340
+- GoodsReceipt.received:11436847 (new), e.g. GoodsReceipt/GRN-175021 received:11436847 50
+- GoodsReceipt.received:11577156 (new), e.g. GoodsReceipt/GRN-196419 received:11577156 250
+- GoodsReceipt.received:11600256 (new), e.g. GoodsReceipt/GRN-930393 received:11600256 500
+- GoodsReceipt.received:11779479 (new), e.g. GoodsReceipt/GRN-558724 received:11779479 400
+- GoodsReceipt.received:11792807 (new), e.g. GoodsReceipt/GRN-738883 received:11792807 150
+- GoodsReceipt.received:11857348 (new), e.g. GoodsReceipt/GRN-122998 received:11857348 100
+- GoodsReceipt.received:12155009 (new), e.g. GoodsReceipt/GRN-632979 received:12155009 50
+- GoodsReceipt.received:12355417 (new), e.g. GoodsReceipt/GRN-434827 received:12355417 50
+- GoodsReceipt.received:12411017 (new), e.g. GoodsReceipt/GRN-091376 received:12411017 350
+- GoodsReceipt.received:12482947 (new), e.g. GoodsReceipt/GRN-731078 received:12482947 50
+- GoodsReceipt.received:12631169 (new), e.g. GoodsReceipt/GRN-882883 received:12631169 400
+- GoodsReceipt.received:12862796 (new), e.g. GoodsReceipt/GRN-189644 received:12862796 400
+- GoodsReceipt.received:13279499 (new), e.g. GoodsReceipt/GRN-558724 received:13279499 250
+- GoodsReceipt.received:13304480 (new), e.g. GoodsReceipt/GRN-734393 received:13304480 100
+- GoodsReceipt.received:13329905 (new), e.g. GoodsReceipt/GRN-513934 received:13329905 500
+- GoodsReceipt.received:1333639 (new), e.g. GoodsReceipt/GRN-720364 received:1333639 400
+- GoodsReceipt.received:13355417 (new), e.g. GoodsReceipt/GRN-434827 received:13355417 250
+- GoodsReceipt.received:13436845 (new), e.g. GoodsReceipt/GRN-175021 received:13436845 440
+- GoodsReceipt.received:13579918 (new), e.g. GoodsReceipt/GRN-513934 received:13579918 90
+- GoodsReceipt.received:13628770 (new), e.g. GoodsReceipt/GRN-841418 received:13628770 150
+- GoodsReceipt.received:13673841 (new), e.g. GoodsReceipt/GRN-717780 received:13673841 250
+- GoodsReceipt.received:13715626 (new), e.g. GoodsReceipt/GRN-858435 received:13715626 450
+- GoodsReceipt.received:13833032 (new), e.g. GoodsReceipt/GRN-482335 received:13833032 400
+- GoodsReceipt.received:13893671 (new), e.g. GoodsReceipt/GRN-373216 received:13893671 350
+- GoodsReceipt.received:14089987 (new), e.g. GoodsReceipt/GRN-992856 received:14089987 300
+- GoodsReceipt.received:14107306 (new), e.g. GoodsReceipt/GRN-122998 received:14107306 500
+- GoodsReceipt.received:14113081 (new), e.g. GoodsReceipt/GRN-175640 received:14113081 490
+- GoodsReceipt.received:14292762 (new), e.g. GoodsReceipt/GRN-230798 received:14292762 500
+- GoodsReceipt.received:15029482 (new), e.g. GoodsReceipt/GRN-558724 received:15029482 200
+- GoodsReceipt.received:15083041 (new), e.g. GoodsReceipt/GRN-482335 received:15083041 100
+- GoodsReceipt.received:15100222 (new), e.g. GoodsReceipt/GRN-625552 received:15100222 400
+- GoodsReceipt.received:15113080 (new), e.g. GoodsReceipt/GRN-175640 received:15113080 350
+- GoodsReceipt.received:15235989 (new), e.g. GoodsReceipt/GRN-704326 received:15235989 250
+- GoodsReceipt.received:15257816 (new), e.g. GoodsReceipt/GRN-062941 received:15257816 490
+- GoodsReceipt.received:15386911 (new), e.g. GoodsReceipt/GRN-953237 received:15386911 400
+- GoodsReceipt.received:15411017 (new), e.g. GoodsReceipt/GRN-091376 received:15411017 450
+- GoodsReceipt.received:15542784 (new), e.g. GoodsReceipt/GRN-738883 received:15542784 390
+- GoodsReceipt.received:15672559 (new), e.g. GoodsReceipt/GRN-296486 received:15672559 250
+- GoodsReceipt.received:15672936 (new), e.g. GoodsReceipt/GRN-178708 received:15672936 100
+- GoodsReceipt.received:15792258 (new), e.g. GoodsReceipt/GRN-472551 received:15792258 150
+- GoodsReceipt.received:1584176 (new), e.g. GoodsReceipt/GRN-757343 received:1584176 500
+- GoodsReceipt.received:16054461 (new), e.g. GoodsReceipt/GRN-734393 received:16054461 50
+- GoodsReceipt.received:16337432 (new), e.g. GoodsReceipt/GRN-759655 received:16337432 150
+- GoodsReceipt.received:16386911 (new), e.g. GoodsReceipt/GRN-953237 received:16386911 200
+- GoodsReceipt.received:16426363 (new), e.g. GoodsReceipt/GRN-033306 received:16426363 350
+- GoodsReceipt.received:1651118 (new), e.g. GoodsReceipt/GRN-128847 received:1651118 450
+- GoodsReceipt.received:16542303 (new), e.g. GoodsReceipt/GRN-472551 received:16542303 50
+- GoodsReceipt.received:16612772 (new), e.g. GoodsReceipt/GRN-189644 received:16612772 250
+- GoodsReceipt.received:16834051 (new), e.g. GoodsReceipt/GRN-245888 received:16834051 350
+- GoodsReceipt.received:16862399 (new), e.g. GoodsReceipt/GRN-081275 received:16862399 500
+- GoodsReceipt.received:17325438 (new), e.g. GoodsReceipt/GRN-781504 received:17325438 240
+- GoodsReceipt.received:17337873 (new), e.g. GoodsReceipt/GRN-598678 received:17337873 450
+- GoodsReceipt.received:17350235 (new), e.g. GoodsReceipt/GRN-625552 received:17350235 350
+- GoodsReceipt.received:17360143 (new), e.g. GoodsReceipt/GRN-775169 received:17360143 490
+- GoodsReceipt.received:173841 (new), e.g. GoodsReceipt/GRN-717780 received:173841 190
+- GoodsReceipt.received:17393693 (new), e.g. GoodsReceipt/GRN-373216 received:17393693 300
+- GoodsReceipt.received:17458292 (new), e.g. GoodsReceipt/GRN-595341 received:17458292 440
+- GoodsReceipt.received:17587446 (new), e.g. GoodsReceipt/GRN-759655 received:17587446 50
+- GoodsReceipt.received:17672932 (new), e.g. GoodsReceipt/GRN-178708 received:17672932 50
+- GoodsReceipt.received:17858861 (new), e.g. GoodsReceipt/GRN-591974 received:17858861 500
+- GoodsReceipt.received:17926328 (new), e.g. GoodsReceipt/GRN-033306 received:17926328 500
+- GoodsReceipt.received:18075419 (new), e.g. GoodsReceipt/GRN-781504 received:18075419 250
+- GoodsReceipt.received:18133551 (new), e.g. GoodsReceipt/GRN-552401 received:18133551 100
+- GoodsReceipt.received:18257810 (new), e.g. GoodsReceipt/GRN-062941 received:18257810 300
+- GoodsReceipt.received:18609581 (new), e.g. GoodsReceipt/GRN-053283 received:18609581 250
+- GoodsReceipt.received:18610158 (new), e.g. GoodsReceipt/GRN-775169 received:18610158 300
+- GoodsReceipt.received:18739037 (new), e.g. GoodsReceipt/GRN-746360 received:18739037 100
+- GoodsReceipt.received:18986685 (new), e.g. GoodsReceipt/GRN-867599 received:18986685 490
+- GoodsReceipt.received:19007789 (new), e.g. GoodsReceipt/GRN-062941 received:19007789 300
+- GoodsReceipt.received:19031325 (new), e.g. GoodsReceipt/GRN-986950 received:19031325 400
+- GoodsReceipt.received:19292829 (new), e.g. GoodsReceipt/GRN-738883 received:19292829 100
+- GoodsReceipt.received:19405007 (new), e.g. GoodsReceipt/GRN-632979 received:19405007 250
+- GoodsReceipt.received:19600248 (new), e.g. GoodsReceipt/GRN-930393 received:19600248 300
+- GoodsReceipt.received:19758478 (new), e.g. GoodsReceipt/GRN-646565 received:19758478 350
+- GoodsReceipt.received:2008531 (new), e.g. GoodsReceipt/GRN-646565 received:2008531 100
+- GoodsReceipt.received:2085401 (new), e.g. GoodsReceipt/GRN-847715 received:2085401 150
+- GoodsReceipt.received:232983 (new), e.g. GoodsReceipt/GRN-731078 received:232983 40
+- GoodsReceipt.received:2396387 (new), e.g. GoodsReceipt/GRN-322943 received:2396387 100
+- GoodsReceipt.received:2517425 (new), e.g. GoodsReceipt/GRN-100890 received:2517425 200
+- GoodsReceipt.received:2612411 (new), e.g. GoodsReceipt/GRN-081275 received:2612411 100
+- GoodsReceipt.received:2834170 (new), e.g. GoodsReceipt/GRN-757343 received:2834170 390
+- GoodsReceipt.received:2839985 (new), e.g. GoodsReceipt/GRN-992856 received:2839985 500
+- GoodsReceipt.received:2850246 (new), e.g. GoodsReceipt/GRN-625552 received:2850246 400
+- GoodsReceipt.received:2896383 (new), e.g. GoodsReceipt/GRN-322943 received:2896383 240
+- GoodsReceipt.received:2922553 (new), e.g. GoodsReceipt/GRN-296486 received:2922553 350
+- GoodsReceipt.received:2926373 (new), e.g. GoodsReceipt/GRN-033306 received:2926373 440
+- GoodsReceipt.received:3089987 (new), e.g. GoodsReceipt/GRN-992856 received:3089987 490
+- GoodsReceipt.received:3335402 (new), e.g. GoodsReceipt/GRN-847715 received:3335402 250
+- GoodsReceipt.received:3485980 (new), e.g. GoodsReceipt/GRN-704326 received:3485980 250
+- GoodsReceipt.received:3589883 (new), e.g. GoodsReceipt/GRN-555102 received:3589883 300
+- GoodsReceipt.received:3641503 (new), e.g. GoodsReceipt/GRN-697970 received:3641503 450
+- GoodsReceipt.received:3860191 (new), e.g. GoodsReceipt/GRN-775169 received:3860191 200
+- GoodsReceipt.received:3889394 (new), e.g. GoodsReceipt/GRN-341768 received:3889394 300
+- GoodsReceipt.received:3891494 (new), e.g. GoodsReceipt/GRN-697970 received:3891494 500
+- GoodsReceipt.received:4083063 (new), e.g. GoodsReceipt/GRN-482335 received:4083063 500
+- GoodsReceipt.received:4107441 (new), e.g. GoodsReceipt/GRN-619661 received:4107441 250
+- GoodsReceipt.received:411017 (new), e.g. GoodsReceipt/GRN-091376 received:411017 100
+- GoodsReceipt.received:4301218 (new), e.g. GoodsReceipt/GRN-305010 received:4301218 350
+- GoodsReceipt.received:4357445 (new), e.g. GoodsReceipt/GRN-619661 received:4357445 50
+- GoodsReceipt.received:4358853 (new), e.g. GoodsReceipt/GRN-591974 received:4358853 150
+- GoodsReceipt.received:4465631 (new), e.g. GoodsReceipt/GRN-858435 received:4465631 400
+- GoodsReceipt.received:4786842 (new), e.g. GoodsReceipt/GRN-234551 received:4786842 100
+- GoodsReceipt.received:4825443 (new), e.g. GoodsReceipt/GRN-781504 received:4825443 350
+- GoodsReceipt.received:4878783 (new), e.g. GoodsReceipt/GRN-841418 received:4878783 150
+- GoodsReceipt.received:4938231 (new), e.g. GoodsReceipt/GRN-706074 received:4938231 50
+- GoodsReceipt.received:5079908 (new), e.g. GoodsReceipt/GRN-513934 received:5079908 350
+- GoodsReceipt.received:5087892 (new), e.g. GoodsReceipt/GRN-598678 received:5087892 150
+- GoodsReceipt.received:5107333 (new), e.g. GoodsReceipt/GRN-122998 received:5107333 500
+- GoodsReceipt.received:5173831 (new), e.g. GoodsReceipt/GRN-717780 received:5173831 400
+- GoodsReceipt.received:5236716 (new), e.g. GoodsReceipt/GRN-867599 received:5236716 50
+- GoodsReceipt.received:5267414 (new), e.g. GoodsReceipt/GRN-100890 received:5267414 300
+- GoodsReceipt.received:5305634 (new), e.g. GoodsReceipt/GRN-052972 received:5305634 300
+- GoodsReceipt.received:5327163 (new), e.g. GoodsReceipt/GRN-196419 received:5327163 400
+- GoodsReceipt.received:5337465 (new), e.g. GoodsReceipt/GRN-759655 received:5337465 50
+- GoodsReceipt.received:542804 (new), e.g. GoodsReceipt/GRN-230798 received:542804 500
+- GoodsReceipt.received:5436853 (new), e.g. GoodsReceipt/GRN-175021 received:5436853 400
+- GoodsReceipt.received:5531429 (new), e.g. GoodsReceipt/GRN-672672 received:5531429 400
+- GoodsReceipt.received:5536835 (new), e.g. GoodsReceipt/GRN-234551 received:5536835 100
+- GoodsReceipt.received:5613080 (new), e.g. GoodsReceipt/GRN-175640 received:5613080 100
+- GoodsReceipt.received:5708309 (new), e.g. GoodsReceipt/GRN-595341 received:5708309 350
+- GoodsReceipt.received:5805624 (new), e.g. GoodsReceipt/GRN-052972 received:5805624 500
+- GoodsReceipt.received:5881195 (new), e.g. GoodsReceipt/GRN-882883 received:5881195 90
+- GoodsReceipt.received:6195646 (new), e.g. GoodsReceipt/GRN-957343 received:6195646 50
+- GoodsReceipt.received:6281421 (new), e.g. GoodsReceipt/GRN-672672 received:6281421 250
+- GoodsReceipt.received:6383581 (new), e.g. GoodsReceipt/GRN-552401 received:6383581 450
+- GoodsReceipt.received:6445652 (new), e.g. GoodsReceipt/GRN-957343 received:6445652 350
+- GoodsReceipt.received:6531313 (new), e.g. GoodsReceipt/GRN-986950 received:6531313 250
+- GoodsReceipt.received:6878783 (new), e.g. GoodsReceipt/GRN-841418 received:6878783 450
+- GoodsReceipt.received:6893692 (new), e.g. GoodsReceipt/GRN-373216 received:6893692 200
+- GoodsReceipt.received:7109617 (new), e.g. GoodsReceipt/GRN-053283 received:7109617 290
+- GoodsReceipt.received:7350253 (new), e.g. GoodsReceipt/GRN-930393 received:7350253 500
+- GoodsReceipt.received:7517415 (new), e.g. GoodsReceipt/GRN-100890 received:7517415 200
+- GoodsReceipt.received:7577164 (new), e.g. GoodsReceipt/GRN-196419 received:7577164 400
+- GoodsReceipt.received:7688224 (new), e.g. GoodsReceipt/GRN-706074 received:7688224 500
+- GoodsReceipt.received:7834069 (new), e.g. GoodsReceipt/GRN-245888 received:7834069 150
+- GoodsReceipt.received:7855403 (new), e.g. GoodsReceipt/GRN-434827 received:7855403 200
+- GoodsReceipt.received:805639 (new), e.g. GoodsReceipt/GRN-052972 received:805639 50
+- GoodsReceipt.received:8112415 (new), e.g. GoodsReceipt/GRN-081275 received:8112415 50
+- GoodsReceipt.received:8208293 (new), e.g. GoodsReceipt/GRN-595341 received:8208293 400
+- GoodsReceipt.received:8381205 (new), e.g. GoodsReceipt/GRN-882883 received:8381205 450
+- GoodsReceipt.received:8389395 (new), e.g. GoodsReceipt/GRN-341768 received:8389395 400
+- GoodsReceipt.received:8396381 (new), e.g. GoodsReceipt/GRN-322943 received:8396381 50
+- GoodsReceipt.received:8465623 (new), e.g. GoodsReceipt/GRN-858435 received:8465623 50
+- GoodsReceipt.received:8531423 (new), e.g. GoodsReceipt/GRN-672672 received:8531423 350
+- GoodsReceipt.received:8583633 (new), e.g. GoodsReceipt/GRN-720364 received:8583633 100
+- GoodsReceipt.received:8587899 (new), e.g. GoodsReceipt/GRN-598678 received:8587899 250
+- GoodsReceipt.received:8633587 (new), e.g. GoodsReceipt/GRN-552401 received:8633587 300
+- GoodsReceipt.received:8672559 (new), e.g. GoodsReceipt/GRN-296486 received:8672559 350
+- GoodsReceipt.received:8732967 (new), e.g. GoodsReceipt/GRN-731078 received:8732967 450
+- GoodsReceipt.received:8833641 (new), e.g. GoodsReceipt/GRN-720364 received:8833641 150
+- GoodsReceipt.received:8891479 (new), e.g. GoodsReceipt/GRN-697970 received:8891479 50
+- GoodsReceipt.received:8901119 (new), e.g. GoodsReceipt/GRN-128847 received:8901119 450
+- GoodsReceipt.received:8922958 (new), e.g. GoodsReceipt/GRN-178708 received:8922958 450
+- GoodsReceipt.received:9031325 (new), e.g. GoodsReceipt/GRN-986950 received:9031325 50
+- GoodsReceipt.received:9107436 (new), e.g. GoodsReceipt/GRN-619661 received:9107436 150
+- GoodsReceipt.received:9109617 (new), e.g. GoodsReceipt/GRN-053283 received:9109617 200
+- GoodsReceipt.received:9236712 (new), e.g. GoodsReceipt/GRN-867599 received:9236712 150
+- GoodsReceipt.received:9301203 (new), e.g. GoodsReceipt/GRN-305010 received:9301203 250
+- GoodsReceipt.received:9304484 (new), e.g. GoodsReceipt/GRN-734393 received:9304484 400
+- GoodsReceipt.received:9334083 (new), e.g. GoodsReceipt/GRN-245888 received:9334083 300
+- GoodsReceipt.received:9335396 (new), e.g. GoodsReceipt/GRN-847715 received:9335396 250
+- GoodsReceipt.received:938231 (new), e.g. GoodsReceipt/GRN-706074 received:938231 400
+- GoodsReceipt.received:9695658 (new), e.g. GoodsReceipt/GRN-957343 received:9695658 400
+- GoodsReceipt.received:9858861 (new), e.g. GoodsReceipt/GRN-591974 received:9858861 250
+- GoodsReceipt.received:9889376 (new), e.g. GoodsReceipt/GRN-341768 received:9889376 500
+- GoodsReceipt.received:9989064 (new), e.g. GoodsReceipt/GRN-746360 received:9989064 50
+- GoodsReceipt.receivedOn (new), e.g. GoodsReceipt/GRN-986950 receivedOn 1995-02-06
+- Incident.affectsSupplier (new), e.g. Incident/686859-0 affectsSupplier Supplier/686859
+- Incident.date (new), e.g. Incident/686859-0 date 1995-12-11
+- Incident.eventType (new), e.g. Incident/686859-0 eventType supplier power failure
+- Incident.productionStoppedDays (new), e.g. Incident/686859-0 productionStoppedDays 20
+- InsuranceClaim.amountClaimed (new), e.g. InsuranceClaim/OCU-1995-53243 amountClaimed 57016.57
+- InsuranceClaim.billOfLading (new), e.g. InsuranceClaim/OCU-1995-53243 billOfLading Shipment/QOL2172086
+- InsuranceClaim.cause (new), e.g. InsuranceClaim/OCU-1995-53243 cause packaging crushed in transit
+- InsuranceClaim.claimFor (new), e.g. InsuranceClaim/OCU-1995-53243 claimFor LineItem/529919492-1
+- InsuranceClaim.deductible (new), e.g. InsuranceClaim/OCU-1995-53243 deductible 250.00
+- InsuranceClaim.insuredValue (new), e.g. InsuranceClaim/OCU-1995-53243 insuredValue 62993.22
+- InsuranceClaim.insurer (new), e.g. InsuranceClaim/OCU-1995-53243 insurer Orvane Cargo Underwriters Ltd
+- InsuranceClaim.invoiceValue (new), e.g. InsuranceClaim/OCU-1995-53243 invoiceValue 57266.57
+- InsuranceClaim.surveyReport (new), e.g. InsuranceClaim/OCU-1995-53243 surveyReport TMS/0055
+- Invoice.dueDate (new), e.g. Invoice/INV-95-092093 dueDate 1995-06-23
+- Invoice.invoiceDate (new), e.g. Invoice/INV-95-092093 invoiceDate 1995-05-24
+- Invoice.invoiceFor (new), e.g. Invoice/INV-95-092093 invoiceFor Order/509068871
+- Invoice.openOn (new), e.g. Invoice/INV-94-123871 openOn 1995-02-28
+- Invoice.paymentStatus (new), e.g. Invoice/INV-94-123871 paymentStatus unpaid
+- Invoice.paymentTerms (new), e.g. Invoice/INV-95-092093 paymentTerms Net 30
+- LegalAction.against (new), e.g. LegalAction/DL-86641795 against Customer/391583
+- LegalAction.amountClaimed (new), e.g. LegalAction/ARB-86641795 amountClaimed 100699.37
+- LegalAction.citesLine (new), e.g. LegalAction/BN-31326 citesLine LineItem/126512451-3
+- LegalAction.claimant (new), e.g. LegalAction/ARB-529753351 claimant Customer/7851421
+- LegalAction.concerns (new), e.g. LegalAction/DL-86641795 concerns Invoice/INV-94-123871
+- LegalAction.cureDeadline (new), e.g. LegalAction/BN-31326 cureDeadline 1995-10-25
+- LegalAction.date (new), e.g. LegalAction/DL-86641795 date 1995-03-15
+- LegalAction.daysOverdue (new), e.g. LegalAction/DL-86641795 daysOverdue 73
+- LegalAction.deadline (new), e.g. LegalAction/DL-86641795 deadline 1995-03-29
+- LegalAction.escalatedTo (new), e.g. LegalAction/BN-31326 escalatedTo LegalAction/ARB-31326
+- LegalAction.fileNumber (new), e.g. LegalAction/ARB-86641795 fileNumber L-1995-643
+- LegalAction.legalActionType (new), e.g. LegalAction/DL-86641795 legalActionType demand for payment
+- LegalAction.legalStatus (new), e.g. LegalAction/DL-86641795 legalStatus final demand before referral to counsel
+- LegalAction.nextDeadline (new), e.g. LegalAction/ARB-86641795 nextDeadline 1995-06-30
+- LegalAction.noticeServed (new), e.g. LegalAction/ARB-86641795 noticeServed 1995-05-31
+- LegalAction.rules (new), e.g. LegalAction/ARB-86641795 rules UNCITRAL Arbitration Rules (1976), ad hoc
+- LegalAction.seat (new), e.g. LegalAction/ARB-86641795 seat Geneva
+- LegalAction.underAgreement (new), e.g. LegalAction/BN-31326 underAgreement Agreement/PA-95-7925
+- LegalAction.worstDelayDays (new), e.g. LegalAction/BN-31326 worstDelayDays 83
+- LineItem.commitDate (restated), e.g. LineItem/509068871-1 commitDate 1995-03-07
+- LineItem.conditionOnReceipt (new), e.g. LineItem/194796483-1 conditionOnReceipt packaging crushed
+- LineItem.discount (restated), e.g. LineItem/509068871-1 discount 0.00
+- LineItem.extendedPrice (restated), e.g. LineItem/509068871-1 extendedPrice 25889.60
+- LineItem.lineOf (restated), e.g. LineItem/509068871-1 lineOf Order/509068871
+- LineItem.ofPart (restated), e.g. LineItem/509068871-1 ofPart Part/12206712
+- LineItem.productionLot (new), e.g. LineItem/534144837-1 productionLot TC9448-3
+- LineItem.quantity (restated), e.g. LineItem/509068871-1 quantity 16
+- LineItem.receiptDate (restated), e.g. LineItem/509068871-2 receiptDate 1995-03-03
+- LineItem.requestedDate (new), e.g. LineItem/509068871-1 requestedDate 1995-02-21
+- LineItem.returnFlag (restated), e.g. LineItem/529753351-1 returnFlag R
+- LineItem.returnReason (new), e.g. LineItem/529753351-1 returnReason surface finish defect
+- LineItem.shipDate (restated), e.g. LineItem/509068871-1 shipDate 1995-05-24
+- LineItem.shipInstruct (restated), e.g. LineItem/509068871-1 shipInstruct DELIVER IN PERSON
+- LineItem.shipMode (restated), e.g. LineItem/509068871-1 shipMode TRUCK
+- LineItem.suppliedBy (restated), e.g. LineItem/509068871-1 suppliedBy Supplier/206713
+- LineItem.tax (restated), e.g. LineItem/509068871-1 tax 0.05
+- Nation.inRegion (restated), e.g. Nation/7 inRegion Region/3
+- News.about (new), e.g. News/BG-000 about Company/Altrmont Steel Works GmbH
+- News.date (new), e.g. News/BG-000 date 1995-10-26
+- News.eventType (new), e.g. News/BG-000 eventType appointment
+- News.inNation (new), e.g. News/BG-000 inNation Nation/7
+- News.material (new), e.g. News/BG-003 material COPPER
+- News.percent (new), e.g. News/BG-003 percent 4
+- News.person (new), e.g. News/BG-000 person Person/Hans-Wilhelm Ritter
+- Order.clerk (restated), e.g. Order/509068871 clerk Clerk#000032570
+- Order.customerPoNumber (new), e.g. Order/509068871 customerPoNumber 4500235100
+- Order.orderDate (restated), e.g. Order/509068871 orderDate 1995-01-31
+- Order.orderPriority (restated), e.g. Order/509068871 orderPriority 3-MEDIUM
+- Order.paymentTerms (new), e.g. Order/509068871 paymentTerms Net 30
+- Order.placedBy (restated), e.g. Order/509068871 placedBy Customer/2069731
+- Order.totalPrice (restated), e.g. Order/509068871 totalPrice 110869.06
+- Part.brand (restated), e.g. Part/553299 brand Brand#31
+- Part.container (restated), e.g. Part/553299 container JUMBO BOX
+- Part.manufacturer (restated), e.g. Part/553299 manufacturer Manufacturer#3
+- Part.name (restated), e.g. Part/553299 name Kaldrin Compact plated steel elbow joint, size 12, jumbo box
+- Part.partType (restated), e.g. Part/553299 partType SMALL PLATED STEEL
+- Part.retailPrice (restated), e.g. Part/553299 retailPrice 1352.27
+- Part.size (restated), e.g. Part/553299 size 12
+- PartSupplier.availableQty (restated), e.g. PartSupplier/6531313-31326 availableQty 3271
+- PartSupplier.leadTimeWeeks (new), e.g. PartSupplier/6531313-31326 leadTimeWeeks 6
+- PartSupplier.moq (new), e.g. PartSupplier/6531313-31326 moq 100
+- PartSupplier.ofPart (restated), e.g. PartSupplier/6531313-31326 ofPart Part/6531313
+- PartSupplier.suppliedBy (restated), e.g. PartSupplier/6531313-31326 suppliedBy Supplier/31326
+- PartSupplier.supplyCost (restated), e.g. PartSupplier/6531313-31326 supplyCost 19.78
+- Person.role (new), e.g. Person/Nicolas Lima role buyer
+- Person.worksFor (new), e.g. Person/Vitor Duarte worksFor Customer/2069731
+- PurchaseOrder.orderedFrom (new), e.g. PurchaseOrder/AIS-P8011510 orderedFrom Supplier/31326
+- PurchaseOrder.ordersPart (new), e.g. PurchaseOrder/AIS-P8011510 ordersPart PartSupplier/6531313-31326
+- PurchaseOrder.poDate (new), e.g. PurchaseOrder/AIS-P8011510 poDate 1994-11-07
+- PurchaseOrder.quantity:10008515 (new), e.g. PurchaseOrder/AIS-P0809433 quantity:10008515 450
+- PurchaseOrder.quantity:10042804 (new), e.g. PurchaseOrder/AIS-P3188778 quantity:10042804 400
+- PurchaseOrder.quantity:10136901 (new), e.g. PurchaseOrder/AIS-P4307657 quantity:10136901 100
+- PurchaseOrder.quantity:10334166 (new), e.g. PurchaseOrder/AIS-P6953886 quantity:10334166 350
+- PurchaseOrder.quantity:10362820 (new), e.g. PurchaseOrder/AIS-P6237577 quantity:10362820 450
+- PurchaseOrder.quantity:1051230 (new), e.g. PurchaseOrder/AIS-P6479791 quantity:1051230 300
+- PurchaseOrder.quantity:10589862 (new), e.g. PurchaseOrder/AIS-P0979171 quantity:10589862 150
+- PurchaseOrder.quantity:10651109 (new), e.g. PurchaseOrder/AIS-P7894207 quantity:10651109 150
+- PurchaseOrder.quantity:10739053 (new), e.g. PurchaseOrder/AIS-P7789914 quantity:10739053 200
+- PurchaseOrder.quantity:10792273 (new), e.g. PurchaseOrder/AIS-P2936734 quantity:10792273 100
+- PurchaseOrder.quantity:1089891 (new), e.g. PurchaseOrder/AIS-P0979171 quantity:1089891 450
+- PurchaseOrder.quantity:10985979 (new), e.g. PurchaseOrder/AIS-P5371597 quantity:10985979 50
+- PurchaseOrder.quantity:11036839 (new), e.g. PurchaseOrder/AIS-P0677812 quantity:11036839 500
+- PurchaseOrder.quantity:11155012 (new), e.g. PurchaseOrder/AIS-P7353901 quantity:11155012 350
+- PurchaseOrder.quantity:11436847 (new), e.g. PurchaseOrder/AIS-P3165173 quantity:11436847 50
+- PurchaseOrder.quantity:11577156 (new), e.g. PurchaseOrder/AIS-P8365252 quantity:11577156 250
+- PurchaseOrder.quantity:11600256 (new), e.g. PurchaseOrder/AIS-P1894346 quantity:11600256 500
+- PurchaseOrder.quantity:11779479 (new), e.g. PurchaseOrder/AIS-P5884053 quantity:11779479 400
+- PurchaseOrder.quantity:11792807 (new), e.g. PurchaseOrder/AIS-P7501549 quantity:11792807 150
+- PurchaseOrder.quantity:11857348 (new), e.g. PurchaseOrder/AIS-P6284034 quantity:11857348 100
+- PurchaseOrder.quantity:12155009 (new), e.g. PurchaseOrder/AIS-P7353901 quantity:12155009 50
+- PurchaseOrder.quantity:12355417 (new), e.g. PurchaseOrder/AIS-P9826349 quantity:12355417 50
+- PurchaseOrder.quantity:12411017 (new), e.g. PurchaseOrder/AIS-P3392321 quantity:12411017 350
+- PurchaseOrder.quantity:12482947 (new), e.g. PurchaseOrder/AIS-P3233490 quantity:12482947 50
+- PurchaseOrder.quantity:12631169 (new), e.g. PurchaseOrder/AIS-P0432300 quantity:12631169 400
+- PurchaseOrder.quantity:12862796 (new), e.g. PurchaseOrder/AIS-P6237577 quantity:12862796 400
+- PurchaseOrder.quantity:13279499 (new), e.g. PurchaseOrder/AIS-P5884053 quantity:13279499 250
+- PurchaseOrder.quantity:13304480 (new), e.g. PurchaseOrder/AIS-P3286061 quantity:13304480 100
+- PurchaseOrder.quantity:13329905 (new), e.g. PurchaseOrder/AIS-P2334088 quantity:13329905 500
+- PurchaseOrder.quantity:1333639 (new), e.g. PurchaseOrder/AIS-P4579549 quantity:1333639 400
+- PurchaseOrder.quantity:13355417 (new), e.g. PurchaseOrder/AIS-P9826349 quantity:13355417 250
+- PurchaseOrder.quantity:13436845 (new), e.g. PurchaseOrder/AIS-P3165173 quantity:13436845 450
+- PurchaseOrder.quantity:13579918 (new), e.g. PurchaseOrder/AIS-P2334088 quantity:13579918 100
+- PurchaseOrder.quantity:13628770 (new), e.g. PurchaseOrder/AIS-P5201210 quantity:13628770 150
+- PurchaseOrder.quantity:13673841 (new), e.g. PurchaseOrder/AIS-P3406718 quantity:13673841 250
+- PurchaseOrder.quantity:13715626 (new), e.g. PurchaseOrder/AIS-P8532049 quantity:13715626 450
+- PurchaseOrder.quantity:13833032 (new), e.g. PurchaseOrder/AIS-P2834748 quantity:13833032 400
+- PurchaseOrder.quantity:13893671 (new), e.g. PurchaseOrder/AIS-P7123485 quantity:13893671 350
+- PurchaseOrder.quantity:14089987 (new), e.g. PurchaseOrder/AIS-P9156975 quantity:14089987 300
+- PurchaseOrder.quantity:14107306 (new), e.g. PurchaseOrder/AIS-P6284034 quantity:14107306 500
+- PurchaseOrder.quantity:14113081 (new), e.g. PurchaseOrder/AIS-P9265177 quantity:14113081 500
+- PurchaseOrder.quantity:14292762 (new), e.g. PurchaseOrder/AIS-P3188778 quantity:14292762 500
+- PurchaseOrder.quantity:15029482 (new), e.g. PurchaseOrder/AIS-P5884053 quantity:15029482 200
+- PurchaseOrder.quantity:15083041 (new), e.g. PurchaseOrder/AIS-P2834748 quantity:15083041 100
+- PurchaseOrder.quantity:15100222 (new), e.g. PurchaseOrder/AIS-P2840443 quantity:15100222 400
+- PurchaseOrder.quantity:15113080 (new), e.g. PurchaseOrder/AIS-P9265177 quantity:15113080 350
+- PurchaseOrder.quantity:15235989 (new), e.g. PurchaseOrder/AIS-P5371597 quantity:15235989 250
+- PurchaseOrder.quantity:15257816 (new), e.g. PurchaseOrder/AIS-P5985051 quantity:15257816 500
+- PurchaseOrder.quantity:15386911 (new), e.g. PurchaseOrder/AIS-P4307657 quantity:15386911 400
+- PurchaseOrder.quantity:15411017 (new), e.g. PurchaseOrder/AIS-P3392321 quantity:15411017 450
+- PurchaseOrder.quantity:15542784 (new), e.g. PurchaseOrder/AIS-P7501549 quantity:15542784 400
+- PurchaseOrder.quantity:15672559 (new), e.g. PurchaseOrder/AIS-P9625260 quantity:15672559 250
+- PurchaseOrder.quantity:15672936 (new), e.g. PurchaseOrder/AIS-P2669049 quantity:15672936 100
+- PurchaseOrder.quantity:15792258 (new), e.g. PurchaseOrder/AIS-P2936734 quantity:15792258 150
+- PurchaseOrder.quantity:1584176 (new), e.g. PurchaseOrder/AIS-P6953886 quantity:1584176 500
+- PurchaseOrder.quantity:16054461 (new), e.g. PurchaseOrder/AIS-P3286061 quantity:16054461 50
+- PurchaseOrder.quantity:16337432 (new), e.g. PurchaseOrder/AIS-P8472267 quantity:16337432 150
+- PurchaseOrder.quantity:16386911 (new), e.g. PurchaseOrder/AIS-P4307657 quantity:16386911 200
+- PurchaseOrder.quantity:16426363 (new), e.g. PurchaseOrder/AIS-P4833068 quantity:16426363 350
+- PurchaseOrder.quantity:1651118 (new), e.g. PurchaseOrder/AIS-P7894207 quantity:1651118 450
+- PurchaseOrder.quantity:16542303 (new), e.g. PurchaseOrder/AIS-P2936734 quantity:16542303 50
+- PurchaseOrder.quantity:16612772 (new), e.g. PurchaseOrder/AIS-P6237577 quantity:16612772 250
+- PurchaseOrder.quantity:16834051 (new), e.g. PurchaseOrder/AIS-P4193380 quantity:16834051 350
+- PurchaseOrder.quantity:16862399 (new), e.g. PurchaseOrder/AIS-P7982838 quantity:16862399 500
+- PurchaseOrder.quantity:17325438 (new), e.g. PurchaseOrder/AIS-P0828218 quantity:17325438 250
+- PurchaseOrder.quantity:17337873 (new), e.g. PurchaseOrder/AIS-P1596949 quantity:17337873 450
+- PurchaseOrder.quantity:17350235 (new), e.g. PurchaseOrder/AIS-P2840443 quantity:17350235 350
+- PurchaseOrder.quantity:17360143 (new), e.g. PurchaseOrder/AIS-P5223569 quantity:17360143 500
+- PurchaseOrder.quantity:173841 (new), e.g. PurchaseOrder/AIS-P3406718 quantity:173841 200
+- PurchaseOrder.quantity:17393693 (new), e.g. PurchaseOrder/AIS-P7123485 quantity:17393693 300
+- PurchaseOrder.quantity:17458292 (new), e.g. PurchaseOrder/AIS-P4596512 quantity:17458292 450
+- PurchaseOrder.quantity:17587446 (new), e.g. PurchaseOrder/AIS-P8472267 quantity:17587446 50
+- PurchaseOrder.quantity:17672932 (new), e.g. PurchaseOrder/AIS-P2669049 quantity:17672932 50
+- PurchaseOrder.quantity:17858861 (new), e.g. PurchaseOrder/AIS-P7533015 quantity:17858861 500
+- PurchaseOrder.quantity:17926328 (new), e.g. PurchaseOrder/AIS-P4833068 quantity:17926328 500
+- PurchaseOrder.quantity:18075419 (new), e.g. PurchaseOrder/AIS-P0828218 quantity:18075419 250
+- PurchaseOrder.quantity:18133551 (new), e.g. PurchaseOrder/AIS-P6357906 quantity:18133551 100
+- PurchaseOrder.quantity:18257810 (new), e.g. PurchaseOrder/AIS-P5985051 quantity:18257810 300
+- PurchaseOrder.quantity:18609581 (new), e.g. PurchaseOrder/AIS-P4713270 quantity:18609581 250
+- PurchaseOrder.quantity:18610158 (new), e.g. PurchaseOrder/AIS-P5223569 quantity:18610158 300
+- PurchaseOrder.quantity:18739037 (new), e.g. PurchaseOrder/AIS-P7789914 quantity:18739037 100
+- PurchaseOrder.quantity:18986685 (new), e.g. PurchaseOrder/AIS-P4457385 quantity:18986685 500
+- PurchaseOrder.quantity:19007789 (new), e.g. PurchaseOrder/AIS-P5985051 quantity:19007789 300
+- PurchaseOrder.quantity:19031325 (new), e.g. PurchaseOrder/AIS-P8011510 quantity:19031325 400
+- PurchaseOrder.quantity:19292829 (new), e.g. PurchaseOrder/AIS-P7501549 quantity:19292829 100
+- PurchaseOrder.quantity:19405007 (new), e.g. PurchaseOrder/AIS-P7353901 quantity:19405007 250
+- PurchaseOrder.quantity:19600248 (new), e.g. PurchaseOrder/AIS-P1894346 quantity:19600248 300
+- PurchaseOrder.quantity:19758478 (new), e.g. PurchaseOrder/AIS-P0809433 quantity:19758478 350
+- PurchaseOrder.quantity:2008531 (new), e.g. PurchaseOrder/AIS-P0809433 quantity:2008531 100
+- PurchaseOrder.quantity:2085401 (new), e.g. PurchaseOrder/AIS-P3509320 quantity:2085401 150
+- PurchaseOrder.quantity:232983 (new), e.g. PurchaseOrder/AIS-P3233490 quantity:232983 50
+- PurchaseOrder.quantity:2396387 (new), e.g. PurchaseOrder/AIS-P9927400 quantity:2396387 100
+- PurchaseOrder.quantity:2517425 (new), e.g. PurchaseOrder/AIS-P4520638 quantity:2517425 200
+- PurchaseOrder.quantity:2612411 (new), e.g. PurchaseOrder/AIS-P7982838 quantity:2612411 100
+- PurchaseOrder.quantity:2834170 (new), e.g. PurchaseOrder/AIS-P6953886 quantity:2834170 400
+- PurchaseOrder.quantity:2839985 (new), e.g. PurchaseOrder/AIS-P9156975 quantity:2839985 500
+- PurchaseOrder.quantity:2850246 (new), e.g. PurchaseOrder/AIS-P2840443 quantity:2850246 400
+- PurchaseOrder.quantity:2896383 (new), e.g. PurchaseOrder/AIS-P9927400 quantity:2896383 250
+- PurchaseOrder.quantity:2922553 (new), e.g. PurchaseOrder/AIS-P9625260 quantity:2922553 350
+- PurchaseOrder.quantity:2926373 (new), e.g. PurchaseOrder/AIS-P4833068 quantity:2926373 450
+- PurchaseOrder.quantity:3089987 (new), e.g. PurchaseOrder/AIS-P9156975 quantity:3089987 500
+- PurchaseOrder.quantity:3335402 (new), e.g. PurchaseOrder/AIS-P3509320 quantity:3335402 250
+- PurchaseOrder.quantity:3485980 (new), e.g. PurchaseOrder/AIS-P5371597 quantity:3485980 250
+- PurchaseOrder.quantity:3589883 (new), e.g. PurchaseOrder/AIS-P0979171 quantity:3589883 300
+- PurchaseOrder.quantity:3641503 (new), e.g. PurchaseOrder/AIS-P1747410 quantity:3641503 450
+- PurchaseOrder.quantity:3860191 (new), e.g. PurchaseOrder/AIS-P5223569 quantity:3860191 200
+- PurchaseOrder.quantity:3889394 (new), e.g. PurchaseOrder/AIS-P7737813 quantity:3889394 300
+- PurchaseOrder.quantity:3891494 (new), e.g. PurchaseOrder/AIS-P1747410 quantity:3891494 500
+- PurchaseOrder.quantity:4083063 (new), e.g. PurchaseOrder/AIS-P2834748 quantity:4083063 500
+- PurchaseOrder.quantity:4107441 (new), e.g. PurchaseOrder/AIS-P3429916 quantity:4107441 250
+- PurchaseOrder.quantity:411017 (new), e.g. PurchaseOrder/AIS-P3392321 quantity:411017 100
+- PurchaseOrder.quantity:4301218 (new), e.g. PurchaseOrder/AIS-P6479791 quantity:4301218 350
+- PurchaseOrder.quantity:4357445 (new), e.g. PurchaseOrder/AIS-P3429916 quantity:4357445 50
+- PurchaseOrder.quantity:4358853 (new), e.g. PurchaseOrder/AIS-P7533015 quantity:4358853 150
+- PurchaseOrder.quantity:4465631 (new), e.g. PurchaseOrder/AIS-P8532049 quantity:4465631 400
+- PurchaseOrder.quantity:4786842 (new), e.g. PurchaseOrder/AIS-P0677812 quantity:4786842 100
+- PurchaseOrder.quantity:4825443 (new), e.g. PurchaseOrder/AIS-P0828218 quantity:4825443 350
+- PurchaseOrder.quantity:4878783 (new), e.g. PurchaseOrder/AIS-P5201210 quantity:4878783 150
+- PurchaseOrder.quantity:4938231 (new), e.g. PurchaseOrder/AIS-P6627881 quantity:4938231 50
+- PurchaseOrder.quantity:5079908 (new), e.g. PurchaseOrder/AIS-P2334088 quantity:5079908 350
+- PurchaseOrder.quantity:5087892 (new), e.g. PurchaseOrder/AIS-P1596949 quantity:5087892 150
+- PurchaseOrder.quantity:5107333 (new), e.g. PurchaseOrder/AIS-P6284034 quantity:5107333 500
+- PurchaseOrder.quantity:5173831 (new), e.g. PurchaseOrder/AIS-P3406718 quantity:5173831 400
+- PurchaseOrder.quantity:5236716 (new), e.g. PurchaseOrder/AIS-P4457385 quantity:5236716 50
+- PurchaseOrder.quantity:5267414 (new), e.g. PurchaseOrder/AIS-P4520638 quantity:5267414 300
+- PurchaseOrder.quantity:5305634 (new), e.g. PurchaseOrder/AIS-P4304907 quantity:5305634 300
+- PurchaseOrder.quantity:5327163 (new), e.g. PurchaseOrder/AIS-P8365252 quantity:5327163 400
+- PurchaseOrder.quantity:5337465 (new), e.g. PurchaseOrder/AIS-P8472267 quantity:5337465 50
+- PurchaseOrder.quantity:542804 (new), e.g. PurchaseOrder/AIS-P3188778 quantity:542804 500
+- PurchaseOrder.quantity:5436853 (new), e.g. PurchaseOrder/AIS-P3165173 quantity:5436853 400
+- PurchaseOrder.quantity:5531429 (new), e.g. PurchaseOrder/AIS-P2995669 quantity:5531429 400
+- PurchaseOrder.quantity:5536835 (new), e.g. PurchaseOrder/AIS-P0677812 quantity:5536835 100
+- PurchaseOrder.quantity:5613080 (new), e.g. PurchaseOrder/AIS-P9265177 quantity:5613080 100
+- PurchaseOrder.quantity:5708309 (new), e.g. PurchaseOrder/AIS-P4596512 quantity:5708309 350
+- PurchaseOrder.quantity:5805624 (new), e.g. PurchaseOrder/AIS-P4304907 quantity:5805624 500
+- PurchaseOrder.quantity:5881195 (new), e.g. PurchaseOrder/AIS-P0432300 quantity:5881195 100
+- PurchaseOrder.quantity:6195646 (new), e.g. PurchaseOrder/AIS-P8978346 quantity:6195646 50
+- PurchaseOrder.quantity:6281421 (new), e.g. PurchaseOrder/AIS-P2995669 quantity:6281421 250
+- PurchaseOrder.quantity:6383581 (new), e.g. PurchaseOrder/AIS-P6357906 quantity:6383581 450
+- PurchaseOrder.quantity:6445652 (new), e.g. PurchaseOrder/AIS-P8978346 quantity:6445652 350
+- PurchaseOrder.quantity:6531313 (new), e.g. PurchaseOrder/AIS-P8011510 quantity:6531313 250
+- PurchaseOrder.quantity:6878783 (new), e.g. PurchaseOrder/AIS-P5201210 quantity:6878783 450
+- PurchaseOrder.quantity:6893692 (new), e.g. PurchaseOrder/AIS-P7123485 quantity:6893692 200
+- PurchaseOrder.quantity:7109617 (new), e.g. PurchaseOrder/AIS-P4713270 quantity:7109617 300
+- PurchaseOrder.quantity:7350253 (new), e.g. PurchaseOrder/AIS-P1894346 quantity:7350253 500
+- PurchaseOrder.quantity:7517415 (new), e.g. PurchaseOrder/AIS-P4520638 quantity:7517415 200
+- PurchaseOrder.quantity:7577164 (new), e.g. PurchaseOrder/AIS-P8365252 quantity:7577164 400
+- PurchaseOrder.quantity:7688224 (new), e.g. PurchaseOrder/AIS-P6627881 quantity:7688224 500
+- PurchaseOrder.quantity:7834069 (new), e.g. PurchaseOrder/AIS-P4193380 quantity:7834069 150
+- PurchaseOrder.quantity:7855403 (new), e.g. PurchaseOrder/AIS-P9826349 quantity:7855403 200
+- PurchaseOrder.quantity:805639 (new), e.g. PurchaseOrder/AIS-P4304907 quantity:805639 50
+- PurchaseOrder.quantity:8112415 (new), e.g. PurchaseOrder/AIS-P7982838 quantity:8112415 50
+- PurchaseOrder.quantity:8208293 (new), e.g. PurchaseOrder/AIS-P4596512 quantity:8208293 400
+- PurchaseOrder.quantity:8381205 (new), e.g. PurchaseOrder/AIS-P0432300 quantity:8381205 450
+- PurchaseOrder.quantity:8389395 (new), e.g. PurchaseOrder/AIS-P7737813 quantity:8389395 400
+- PurchaseOrder.quantity:8396381 (new), e.g. PurchaseOrder/AIS-P9927400 quantity:8396381 50
+- PurchaseOrder.quantity:8465623 (new), e.g. PurchaseOrder/AIS-P8532049 quantity:8465623 50
+- PurchaseOrder.quantity:8531423 (new), e.g. PurchaseOrder/AIS-P2995669 quantity:8531423 350
+- PurchaseOrder.quantity:8583633 (new), e.g. PurchaseOrder/AIS-P4579549 quantity:8583633 100
+- PurchaseOrder.quantity:8587899 (new), e.g. PurchaseOrder/AIS-P1596949 quantity:8587899 250
+- PurchaseOrder.quantity:8633587 (new), e.g. PurchaseOrder/AIS-P6357906 quantity:8633587 300
+- PurchaseOrder.quantity:8672559 (new), e.g. PurchaseOrder/AIS-P9625260 quantity:8672559 350
+- PurchaseOrder.quantity:8732967 (new), e.g. PurchaseOrder/AIS-P3233490 quantity:8732967 450
+- PurchaseOrder.quantity:8833641 (new), e.g. PurchaseOrder/AIS-P4579549 quantity:8833641 150
+- PurchaseOrder.quantity:8891479 (new), e.g. PurchaseOrder/AIS-P1747410 quantity:8891479 50
+- PurchaseOrder.quantity:8901119 (new), e.g. PurchaseOrder/AIS-P7894207 quantity:8901119 450
+- PurchaseOrder.quantity:8922958 (new), e.g. PurchaseOrder/AIS-P2669049 quantity:8922958 450
+- PurchaseOrder.quantity:9031325 (new), e.g. PurchaseOrder/AIS-P8011510 quantity:9031325 50
+- PurchaseOrder.quantity:9107436 (new), e.g. PurchaseOrder/AIS-P3429916 quantity:9107436 150
+- PurchaseOrder.quantity:9109617 (new), e.g. PurchaseOrder/AIS-P4713270 quantity:9109617 200
+- PurchaseOrder.quantity:9236712 (new), e.g. PurchaseOrder/AIS-P4457385 quantity:9236712 150
+- PurchaseOrder.quantity:9301203 (new), e.g. PurchaseOrder/AIS-P6479791 quantity:9301203 250
+- PurchaseOrder.quantity:9304484 (new), e.g. PurchaseOrder/AIS-P3286061 quantity:9304484 400
+- PurchaseOrder.quantity:9334083 (new), e.g. PurchaseOrder/AIS-P4193380 quantity:9334083 300
+- PurchaseOrder.quantity:9335396 (new), e.g. PurchaseOrder/AIS-P3509320 quantity:9335396 250
+- PurchaseOrder.quantity:938231 (new), e.g. PurchaseOrder/AIS-P6627881 quantity:938231 400
+- PurchaseOrder.quantity:9695658 (new), e.g. PurchaseOrder/AIS-P8978346 quantity:9695658 400
+- PurchaseOrder.quantity:9858861 (new), e.g. PurchaseOrder/AIS-P7533015 quantity:9858861 250
+- PurchaseOrder.quantity:9889376 (new), e.g. PurchaseOrder/AIS-P7737813 quantity:9889376 500
+- PurchaseOrder.quantity:9989064 (new), e.g. PurchaseOrder/AIS-P7789914 quantity:9989064 50
+- PurchaseOrder.readyBy (new), e.g. PurchaseOrder/AIS-P8011510 readyBy 1995-01-09
+- PurchaseOrder.totalAmount (new), e.g. PurchaseOrder/AIS-P8011510 totalAmount 152638.50
+- PurchaseOrder.underAgreement (new), e.g. PurchaseOrder/AIS-P8011510 underAgreement Agreement/PA-95-7925
+- Quote.incoterm (new), e.g. Quote/Q-61626 incoterm FCA Dallas
+- Quote.quoteDate (new), e.g. Quote/Q-61626 quoteDate 1994-10-07
+- Quote.quoteFrom (new), e.g. Quote/Q-61626 quoteFrom Supplier/31326
+- Quote.quotesFor (new), e.g. Quote/Q-61626 quotesFor PartSupplier/6531313-31326
+- Quote.validTo (new), e.g. Quote/Q-61626 validTo 1994-11-06
+- Recall.affectsBrand (new), e.g. Recall/TC-R-95-02 affectsBrand Brand#31
+- Recall.affectsBrandName (new), e.g. Recall/TC-R-95-02 affectsBrandName Kaldrin
+- Recall.affectsLine (new), e.g. Recall/TC-R-95-02 affectsLine LineItem/534144837-1
+- Recall.affectsMaterial (new), e.g. Recall/TC-R-95-02 affectsMaterial STEEL
+- Recall.eventType (new), e.g. Recall/TC-R-95-02 eventType product recall
+- Recall.issuedBy (new), e.g. Recall/TC-R-95-02 issuedBy Tamsery Castworks
+- Recall.issuedOn (new), e.g. Recall/TC-R-95-02 issuedOn 1995-05-15
+- Recall.soldFrom (new), e.g. Recall/TC-R-95-02 soldFrom 1994-10-01
+- Recall.soldTo (new), e.g. Recall/TC-R-95-02 soldTo 1995-03-31
+- Reminder.date (new), e.g. Reminder/INV-94-123871-1 date 1995-01-16
+- Reminder.daysOverdue (new), e.g. Reminder/INV-94-123871-1 daysOverdue 15
+- Reminder.reminderFor (new), e.g. Reminder/INV-94-123871-1 reminderFor Invoice/INV-94-123871
+- Reminder.step (new), e.g. Reminder/INV-94-123871-1 step 1
+- Return.coversLine (new), e.g. Return/RMA-989504 coversLine LineItem/529753351-1
+- Return.freightTerms (new), e.g. Return/RMA-989504 freightTerms Arvenholt pays return freight
+- Return.issuedOn (new), e.g. Return/RMA-989504 issuedOn 1994-10-31
+- Return.returnOf (new), e.g. Return/RMA-989504 returnOf Order/529753351
+- Return.validUntil (new), e.g. Return/RMA-989504 validUntil 1994-11-30
+- Shipment.billOfLading (new), e.g. Shipment/QOL3365585 billOfLading QOL3365585
+- Shipment.carrier (new), e.g. Shipment/QOL3365585 carrier Brevasco Shipping Co.
+- Shipment.carriesLine (new), e.g. Shipment/ASN3011187 carriesLine LineItem/509068871-2
+- Shipment.grossWeightKg (new), e.g. Shipment/ASN3011187 grossWeightKg 32.7
+- Shipment.packages (new), e.g. Shipment/ASN3011187 packages 5
+- Shipment.portOfDischarge (new), e.g. Shipment/QOL3365585 portOfDischarge Le Havre
+- Shipment.portOfLoading (new), e.g. Shipment/QOL3365585 portOfLoading Bombay (Nhava Sheva)
+- Shipment.receivedBy (new), e.g. Shipment/ASN3011187 receivedBy Person/Vitor Duarte
+- Shipment.shipmentOf (new), e.g. Shipment/ASN3011187 shipmentOf Order/509068871
+- Shipment.vessel (new), e.g. Shipment/QOL3365585 vessel MV Quillamar Dawn
+- Strike.affectsNation (new), e.g. Strike/ECT-1995-06 affectsNation Nation/7
+- Strike.atPort (new), e.g. Strike/ECT-1995-06 atPort Hamburg
+- Strike.atTerminal (new), e.g. Strike/ECT-1995-06 atTerminal Elbmarsch Container Terminal GmbH
+- Strike.date (new), e.g. Strike/X00 date 1995-04-29
+- Strike.eventType (new), e.g. Strike/ECT-1995-06 eventType terminal strike
+- Strike.expectedEnd (new), e.g. Strike/ECT-1995-06 expectedEnd 1995-06-23
+- Strike.startDate (new), e.g. Strike/ECT-1995-06 startDate 1995-06-12
+- Supplier.inNation (restated), e.g. Supplier/31326 inNation Nation/24
+- Supplier.name (restated), e.g. Supplier/979376 name Morara Castings SARL
+- SupplierInvoice.amount (new), e.g. SupplierInvoice/31326-916636 amount 152638.50
+- SupplierInvoice.dueDate (new), e.g. SupplierInvoice/31326-916636 dueDate 1995-03-10
+- SupplierInvoice.forPurchaseOrder (new), e.g. SupplierInvoice/31326-916636 forPurchaseOrder PurchaseOrder/AIS-P8011510
+- SupplierInvoice.issuedBy (new), e.g. SupplierInvoice/31326-916636 issuedBy Supplier/31326
+
+Extract every fact the document states that fits these predicates. Do not invent facts or identifiers.
+
+Document:
