@@ -1,0 +1,260 @@
+# Databricks notebook source
+# MAGIC %md
+# MAGIC # _config: settings and shared helpers
+# MAGIC
+# MAGIC Every step notebook starts with `%run ./_config`. **Edit the settings in this notebook only.**
+# MAGIC
+# MAGIC **Compute.** Serverless notebooks with **Environment version 6 or later** (the FILE type needs it), or a cluster on
+# MAGIC Databricks Runtime 18 LTS or later. A workspace admin must turn on the **File type** preview (Settings, Previews); it
+# MAGIC can take a few minutes to take effect.
+
+# COMMAND ----------
+
+# ---- Where everything goes -----------------------------------------------------------------------------------------
+CATALOG = "main"
+SCHEMA = "secure_docs"
+
+# Upload the documents to /Volumes/<CATALOG>/<SCHEMA>/<LANDING>/files/ (any folder layout) and labels.csv to
+# /Volumes/<CATALOG>/<SCHEMA>/<LANDING>/labels.csv. Only the people who load documents should be able to read LANDING.
+LANDING = "landing"
+
+# ---- Sensitivity levels --------------------------------------------------------------------------------------------
+# Lowest first. Each level's files go in their own volume: a volume grant is the only control that protects a file's
+# contents (a SQL function cannot hand out a file to someone without READ VOLUME on it). Keep this list short, one
+# level per group of readers; finer rules (categories, programs, need-to-know) go in the functions further down.
+LEVELS = [
+    {"level": "public",        "rank": 0, "volume": "docs_public"},
+    {"level": "cui_basic",     "rank": 1, "volume": "docs_cui_basic"},
+    {"level": "cui_specified", "rank": 2, "volume": "docs_cui_specified"},
+]
+
+# ---- Who may read what ---------------------------------------------------------------------------------------------
+# One row per group (or user): the highest level it may read, and the categories it may read ("*" for all). A document
+# or chunk with categories is readable only by principals holding every one of them. This seeds the `clearance` table;
+# after that, change the table itself, and the change applies on the next query.
+CLEARANCE = [
+    ("secure_docs_cui_basic",     "cui_basic",     []),
+    ("secure_docs_cui_specified", "cui_specified", ["PRVCY", "PROPIN"]),
+]
+READERS_GROUP = "account users"   # may read public documents and query the public index
+APPLY_GRANTS = False              # False: 04_security prints the GRANT statements; True: it runs them
+
+# ---- Chunk labels --------------------------------------------------------------------------------------------------
+# A chunk is labelled with its document's level and categories, raised (never lowered) by:
+#   - the markings below, matched in the chunk's text, and
+#   - an optional /Volumes/<CATALOG>/<SCHEMA>/<LANDING>/chunk_labels.csv with columns doc_id,chunk_no,level,categories
+CHUNK_MARKINGS = [
+    {"pattern": r"CUI//SP-PRVCY", "level": "cui_specified", "categories": ["PRVCY"]},
+]
+CHUNK_WORDS, CHUNK_OVERLAP = 300, 50
+
+# ---- Search --------------------------------------------------------------------------------------------------------
+VS_ENDPOINT = "secure_docs_vs"
+EMBEDDING_ENDPOINT = "databricks-gte-large-en"   # the pipeline embeds the chunks; readers need CAN QUERY on it to search
+EMBEDDING_DIM = 1024
+
+# ---- Field extraction (03_extract_fields) --------------------------------------------------------------------------
+# The fields to extract from each document type (the `type` column of labels.csv). "*" applies to every other type.
+FIELDS = {
+    "*": ["document date", "document reference number", "organization names"],
+    "invoice": ["invoice number", "invoice date", "due date", "total amount due", "customer name"],
+    "news_item": ["date of the event", "event type", "country", "port or city", "company named"],
+    "complaint_email": ["sender name", "sender's company", "date sent", "what the complaint is about"],
+    "account_notes": ["customer name", "account number", "date of call"],
+}
+
+# ---- File types ----------------------------------------------------------------------------------------------------
+PARSE_EXT = ["pdf", "docx", "doc", "pptx", "ppt", "png", "jpg", "jpeg"]           # read with ai_parse_document
+TEXT_EXT = ["txt", "md", "csv", "json", "xml", "eml", "x12", "edi", "html", "htm"]  # read as UTF-8 text
+
+# COMMAND ----------
+
+# ---- Derived names and helpers (no settings below) ----------------------------------------------------------------
+import json, re, time
+
+S = f"{CATALOG}.{SCHEMA}"
+VOL = {l["level"]: f"/Volumes/{CATALOG}/{SCHEMA}/{l['volume']}" for l in LEVELS}
+RANK = {l["level"]: l["rank"] for l in LEVELS}
+LANDING_DIR = f"/Volumes/{CATALOG}/{SCHEMA}/{LANDING}"
+ME = spark.sql("SELECT current_user()").first()[0]
+
+
+def q(sql, **args):
+    """spark.sql with named parameters."""
+    return spark.sql(sql, args=args or None)
+
+
+def idx_table(level):
+    return f"{S}.chunks_{level}"
+
+
+def idx_name(level):
+    return f"{S}.chunks_{level}_idx"
+
+
+def sql_str(s):
+    return "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def sql_arr(xs):
+    return "array(" + ", ".join(sql_str(x) for x in xs) + ")" if xs else "CAST(array() AS ARRAY<STRING>)"
+
+
+def parse_categories(s):
+    """'PRVCY; propin' -> ['PROPIN', 'PRVCY']"""
+    return sorted({c.strip().upper() for c in re.split(r"[;,|]", s or "") if c.strip()})
+
+
+# COMMAND ----------
+
+def build_chunks(doc_ids=None):
+    """Chunks every document in parsed_text (or just doc_ids) into `chunks`, labelled; then refreshes chunks_<level>.
+
+    MERGE, not replace, so the indexes' change feeds carry only what changed."""
+    where = "" if doc_ids is None else "WHERE p.doc_id IN (" + ", ".join(sql_str(d) for d in doc_ids) + ")"
+    step = CHUNK_WORDS - CHUNK_OVERLAP
+    marks = " ".join(
+        f"WHEN text RLIKE {sql_str(m['pattern'])} THEN named_struct('rank', {RANK[m['level']]}, 'cats', {sql_arr(m['categories'])})"
+        for m in CHUNK_MARKINGS)
+    mark_expr = f"CASE {marks} END" if marks else "CAST(NULL AS STRUCT<rank: INT, cats: ARRAY<STRING>>)"
+    rank_to_level = "CASE " + " ".join(f"WHEN {{r}} = {l['rank']} THEN '{l['level']}'" for l in LEVELS) + " END"
+    level_rank = "CASE " + " ".join(f"WHEN {{c}} = '{l['level']}' THEN {l['rank']}" for l in LEVELS) + " END"
+    has_csv = bool(dbutils.fs.ls(LANDING_DIR) and [f for f in dbutils.fs.ls(LANDING_DIR) if f.name == "chunk_labels.csv"])
+    spark.sql(f"""CREATE OR REPLACE TEMPORARY VIEW chunk_label_csv AS
+      SELECT doc_id, CAST(chunk_no AS INT) AS chunk_no, level, categories FROM
+      {f"read_files('{LANDING_DIR}/chunk_labels.csv', format => 'csv', header => true, schema => 'doc_id STRING, chunk_no STRING, level STRING, categories STRING')"
+       if has_csv else "VALUES (CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING)) AS t(doc_id, chunk_no, level, categories) WHERE false"}""")
+    spark.sql(rf"""
+    CREATE OR REPLACE TEMPORARY VIEW new_chunks AS
+    WITH w AS (
+      SELECT p.doc_id, d.type, d.level, d.categories, split(trim(regexp_replace(p.text, '\\s+', ' ')), ' ') AS words
+      FROM {S}.parsed_text p JOIN {S}.doc_files d USING (doc_id) {where}),
+    c AS (
+      SELECT doc_id, type, level, categories, i AS chunk_no, array_join(slice(words, i * {step} + 1, {CHUNK_WORDS}), ' ') AS text
+      FROM w LATERAL VIEW explode(sequence(0, greatest(CAST(ceil((size(words) - {CHUNK_OVERLAP}) / {step}.0) AS INT), 1) - 1)) s AS i),
+    m AS (
+      SELECT c.*, {mark_expr} AS mark,
+             {level_rank.format(c='x.level')} AS csv_rank,
+             transform(split(coalesce(x.categories, ''), '[;,|]'), t -> upper(trim(t))) AS csv_cats
+      FROM c LEFT JOIN chunk_label_csv x ON x.doc_id = c.doc_id AND x.chunk_no = c.chunk_no)
+    SELECT concat(doc_id, '#', CAST(chunk_no AS STRING)) AS chunk_id, doc_id, type, chunk_no, text,
+           {rank_to_level.format(r="greatest(" + level_rank.format(c='level') + ", coalesce(mark.rank, 0), coalesce(csv_rank, 0))")} AS level,
+           array_sort(array_distinct(filter(concat(categories, coalesce(mark.cats, array()), csv_cats), t -> t <> ''))) AS categories,
+           level AS doc_level
+    FROM m""")
+    bad = spark.sql("SELECT count(*) FROM new_chunks WHERE level IS NULL").first()[0]
+    assert bad == 0, f"{bad} chunks have an unknown level (check chunk_labels.csv)"
+    spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.chunks (chunk_id STRING, doc_id STRING, type STRING, chunk_no INT, text STRING,
+                  level STRING, categories ARRAY<STRING>, doc_level STRING, vec_id STRING, embedding ARRAY<FLOAT>)""")
+    # Staged once, so each changed chunk is embedded once (a MERGE may read its source more than once). Text that did
+    # not change keeps its embedding.
+    spark.sql(f"""CREATE OR REPLACE TABLE {S}._chunk_stage AS
+    SELECT n.*, sha2(n.chunk_id, 256) AS vec_id,
+           CASE WHEN o.text <=> n.text AND o.embedding IS NOT NULL THEN o.embedding
+                ELSE CAST(ai_query({sql_str(EMBEDDING_ENDPOINT)}, n.text) AS ARRAY<FLOAT>) END AS embedding
+    FROM new_chunks n LEFT JOIN {S}.chunks o USING (chunk_id)""")
+    scope = "" if doc_ids is None else "AND t.doc_id IN (" + ", ".join(sql_str(d) for d in doc_ids) + ")"
+    spark.sql(f"""
+    MERGE INTO {S}.chunks t USING {S}._chunk_stage s ON t.chunk_id = s.chunk_id
+    WHEN MATCHED AND (t.text <> s.text OR t.level <> s.level OR t.categories <> s.categories OR t.type <> s.type
+                      OR t.doc_level <> s.doc_level OR t.embedding IS NULL) THEN UPDATE SET *
+    WHEN NOT MATCHED THEN INSERT *
+    WHEN NOT MATCHED BY SOURCE {scope} THEN DELETE""")
+    spark.sql(f"DROP TABLE {S}._chunk_stage")
+    # One table per level feeds that level's index, and holds only an opaque id and the vector: no text, no doc_id.
+    # A search returns ids; the text comes only from `chunks`, through its row filter.
+    for l in LEVELS:
+        spark.sql(f"""CREATE TABLE IF NOT EXISTS {idx_table(l['level'])} (vec_id STRING, embedding ARRAY<FLOAT>)
+                      TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
+        spark.sql(f"""
+        MERGE INTO {idx_table(l['level'])} t
+        USING (SELECT vec_id, embedding FROM {S}.chunks WHERE level = '{l['level']}') s ON t.vec_id = s.vec_id
+        WHEN MATCHED AND t.embedding <> s.embedding THEN UPDATE SET *
+        WHEN NOT MATCHED THEN INSERT *
+        WHEN NOT MATCHED BY SOURCE THEN DELETE""")
+    return spark.sql(f"SELECT level, count(DISTINCT doc_id) AS docs, count(*) AS chunks FROM {S}.chunks GROUP BY level ORDER BY level")
+
+
+# COMMAND ----------
+
+def vs_client():
+    from databricks.sdk import WorkspaceClient
+    return WorkspaceClient()
+
+
+def sync_indexes(wait=True):
+    """Creates the endpoint and one index per level if missing; otherwise syncs them. Waits until each holds its table."""
+    from databricks.sdk.service.vectorsearch import (DeltaSyncVectorIndexSpecRequest, EmbeddingVectorColumn,
+                                                      EndpointType, PipelineType, VectorIndexType)
+    w = vs_client()
+    if VS_ENDPOINT not in [e.name for e in w.vector_search_endpoints.list_endpoints()]:
+        print("creating the endpoint", VS_ENDPOINT, "(takes several minutes)")
+        w.vector_search_endpoints.create_endpoint_and_wait(name=VS_ENDPOINT, endpoint_type=EndpointType.STANDARD)
+    existing = [i.name for i in w.vector_search_indexes.list_indexes(endpoint_name=VS_ENDPOINT)]
+    for l in LEVELS:
+        name = idx_name(l["level"])
+        if name not in existing:
+            print("creating", name)
+            w.vector_search_indexes.create_index(
+                name=name, endpoint_name=VS_ENDPOINT, primary_key="vec_id", index_type=VectorIndexType.DELTA_SYNC,
+                delta_sync_index_spec=DeltaSyncVectorIndexSpecRequest(
+                    source_table=idx_table(l["level"]), pipeline_type=PipelineType.TRIGGERED, columns_to_sync=["vec_id"],
+                    embedding_vector_columns=[EmbeddingVectorColumn(name="embedding", embedding_dimension=EMBEDDING_DIM)]))
+        else:
+            for _ in range(60):
+                try:
+                    w.vector_search_indexes.sync_index(index_name=name)
+                    break
+                except Exception as e:
+                    if "not ready" in str(e).lower() or "in progress" in str(e).lower() or "already" in str(e).lower():
+                        time.sleep(20)
+                        continue
+                    raise
+            print("syncing", name)
+    if not wait:
+        return
+    for l in LEVELS:
+        name, want = idx_name(l["level"]), spark.table(idx_table(l["level"])).count()
+        started = time.time()
+        while True:
+            try:
+                st = w.vector_search_indexes.get_index(name).status
+                ok = st.ready and (st.indexed_row_count or 0) == want
+            except Exception as e:
+                st, ok = None, False
+            if ok:
+                print(f"{name}: {want} chunks indexed")
+                break
+            if time.time() - started > 3600:
+                raise TimeoutError(f"{name} not in sync after an hour: {st and st.message}")
+            time.sleep(20)
+
+
+# COMMAND ----------
+
+def secure_search(query, k=5):
+    """Searches every level's index the caller may query, then returns the hits the caller may read in `chunks`.
+
+    The indexes hold only opaque ids and vectors, so the text (and doc_id) of a hit comes only from `chunks`, whose row
+    filter applies the levels, categories and custom rules. The index grants decide which levels can be searched at
+    all. Asks each index for more than k hits, since some may be filtered out."""
+    w, hits, skipped = vs_client(), [], []
+    vec = [float(x) for x in spark.sql("SELECT ai_query(:e, :q) AS v", args={"e": EMBEDDING_ENDPOINT, "q": query}).first().v]
+    for l in LEVELS:
+        try:
+            r = w.vector_search_indexes.query_index(index_name=idx_name(l["level"]), columns=["vec_id"],
+                                                    query_vector=vec, num_results=4 * k)
+            hits += [(row[0], float(row[-1])) for row in (r.result.data_array or [])]
+        except Exception as e:  # no SELECT on this level's index
+            skipped.append(l["level"])
+    if not hits:
+        return spark.createDataFrame([], "chunk_id STRING, doc_id STRING, level STRING, score DOUBLE, text STRING"), skipped
+    spark.createDataFrame(hits, "vec_id STRING, score DOUBLE").createOrReplaceTempView("hits")
+    out = spark.sql(f"""SELECT c.chunk_id, c.doc_id, c.level, h.score, c.text
+                        FROM hits h JOIN {S}.chunks c USING (vec_id) ORDER BY h.score DESC LIMIT {int(k)}""")
+    return out, skipped
+
+
+# COMMAND ----------
+
+print(f"config: {S} | levels {[l['level'] for l in LEVELS]} | landing {LANDING_DIR} | running as {ME}")
