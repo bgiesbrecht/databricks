@@ -8,7 +8,7 @@
 # MAGIC |---|---|---|
 # MAGIC | Volume grants | the **files** | one volume per level; READ VOLUME only for principals cleared for that level. A SQL function cannot give a file to someone without READ VOLUME, and with READ VOLUME they can read any path in it, so this is the only file control |
 # MAGIC | Row filters | `doc_files`, `parsed_text`, `chunks`, `doc_fields` | `doc_access(doc_id, level, categories)` = `can_read` (levels, categories, the `clearance` table) **and** `custom_access` (your rules) |
-# MAGIC | Index grants | which levels a principal can search | SELECT on `chunks_<level>_idx`. The indexes hold only ids and vectors, so a hit's text comes only through `chunks` and its row filter (`secure_search` in `_config`) |
+# MAGIC | Search | the same as `chunks` | `SEARCH_BACKEND = "sql"` (default): one SQL statement over `chunks`, so its row filter applies. `"vector_search"`: SELECT on `chunks_<level>_idx` decides which levels can be searched; the indexes hold only ids and vectors, so a hit's text still comes only through `chunks` |
 # MAGIC
 # MAGIC **Custom rules.** Replace `custom_access` with your own SQL function (same name and arguments, returning
 # MAGIC BOOLEAN). It is created only if missing, so a rerun never overwrites yours. Row filter functions run with their
@@ -109,12 +109,15 @@ for p, lvl, _ in [(READERS_GROUP, LEVELS[0]["level"], [])] + CLEARANCE:
     grants += [f"GRANT SELECT ON TABLE {S}.{t} TO `{p}`" for t in doc_tables]
     for l in LEVELS:
         if l["rank"] <= RANK[lvl]:
-            grants += [f"GRANT READ VOLUME ON VOLUME {S}.{l['volume']} TO `{p}`",
-                       f"GRANT SELECT ON TABLE {idx_name(l['level'])} TO `{p}`"]
+            grants.append(f"GRANT READ VOLUME ON VOLUME {S}.{l['volume']} TO `{p}`")
+            if SEARCH_BACKEND == "vector_search":
+                grants.append(f"GRANT SELECT ON TABLE {idx_name(l['level'])} TO `{p}`")
 for g in dict.fromkeys(grants):
     if APPLY_GRANTS:
         spark.sql(g)
     print(("ran   " if APPLY_GRANTS else "to run ") + g)
+print(f"\nAlso, outside SQL: CAN QUERY on the serving endpoint {EMBEDDING_ENDPOINT} for every reader"
+      + (f", and CAN USE on the warehouse {SEARCH_WAREHOUSE_ID}" if SEARCH_BACKEND == "sql" and SEARCH_WAREHOUSE_ID else "") + ".")
 
 # COMMAND ----------
 
@@ -148,7 +151,7 @@ UNION ALL SELECT 'chunks', level, count(*) FROM {S}.chunks GROUP BY ALL ORDER BY
 display(spark.sql(f"""SELECT level, doc_id, f.uri, length(try_cast(f AS BINARY)) AS bytes_read FROM {S}.doc_files
 QUALIFY row_number() OVER (PARTITION BY level ORDER BY doc_id) = 1 ORDER BY level"""))
 
-res, skipped = secure_search("late delivery complaint", k=5)
-print("indexes not searchable as", ME, ":", skipped or "none")
+res, note = secure_search("late delivery complaint", k=5)
+print("search as", ME, "|", note)
 display(res)
 print("Next: 05_reclassify, when labels change")

@@ -10,8 +10,8 @@
 # MAGIC 3. **only then** delete the old copy, so a failure never leaves a reference to a missing file;
 # MAGIC 4. log it in `reclass_log`.
 # MAGIC
-# MAGIC Then the documents' chunks are relabelled and moved between the `chunks_<level>` tables, and the indexes synced:
-# MAGIC a chunk leaves the old level's index and enters the new one's.
+# MAGIC Then the documents' chunks are relabelled. With the sql search backend that is all: search reads `chunks`. With
+# MAGIC vector_search, the chunks also move between the `chunks_<level>` tables and the indexes are synced.
 
 # COMMAND ----------
 
@@ -64,7 +64,9 @@ def reclassify(doc_id, level, categories, reason):
         # 1. copy, and check the copy before anything points at it. 'overwrite' makes a retry after a failed step safe.
         ck = spark.sql("SELECT copy_file(to_file(:o), destination => :n, if_file_exists => 'overwrite').checksum AS ck",
                        args={"o": old_uri, "n": new_uri}).first().ck
-        assert ck == cur.checksum, f"{doc_id}: checksum of the copy {ck} differs from {cur.checksum}; nothing changed"
+        # copy_file and to_file write the same ETag with and without quotes: compare without them
+        norm = lambda c: (c or "").replace('"', "")
+        assert norm(ck) == norm(cur.checksum), f"{doc_id}: checksum of the copy {ck} differs from {cur.checksum}; nothing changed"
     # 2. the labels and the reference. The WHERE reads only doc_id: never the FILE column.
     a = {"d": doc_id, "l": level, "n": new_uri}
     cats = sql_arr(categories)
@@ -118,7 +120,7 @@ if done:
     WHERE d.doc_id IN {ids} GROUP BY d.doc_id, d.level, d.f.uri, g.old_uri, g.new_uri""").toPandas()
     display(chk)
     assert chk.in_its_volume.all() and chk.old_copy_gone.all() and (chk.stale_chunks == 0).all(), chk
-    for l in LEVELS:  # each moved chunk is in exactly its level's table
+    for l in (LEVELS if SEARCH_BACKEND == "vector_search" else []):  # each moved chunk is in exactly its level's table
         n = spark.sql(f"""SELECT count(*) FROM {idx_table(l['level'])} t JOIN {S}.chunks c USING (vec_id)
                           WHERE c.doc_id IN {ids} AND c.level <> '{l['level']}'""").first()[0]
         assert n == 0, f"{n} chunks of the moved documents are still in {idx_table(l['level'])}"

@@ -49,8 +49,17 @@ CHUNK_MARKINGS = [
 CHUNK_WORDS, CHUNK_OVERLAP = 300, 50
 
 # ---- Search --------------------------------------------------------------------------------------------------------
-VS_ENDPOINT = "secure_docs_vs"
-EMBEDDING_ENDPOINT = "databricks-gte-large-en"   # the pipeline embeds the chunks; readers need CAN QUERY on it to search
+# "sql": exact search in SQL, vector_cosine_similarity over every chunk the caller may read in `chunks` (the row filter
+#        applies), blended with keyword matches. No index. Fastest on a Lakehouse RT warehouse; works on any SQL
+#        warehouse or notebook compute. Measured on Lakehouse RT (Large): ~0.2 s execution over 1M chunks.
+# "vector_search": one Vector Search index per level, holding only an opaque id and the vector; for where neither
+#        Lakehouse RT nor a fast enough SQL warehouse is available.
+SEARCH_BACKEND = "sql"
+SEARCH_WAREHOUSE_ID = ""                # sql: the warehouse searches run on (Lakehouse RT is fastest); "" = this notebook's compute
+KEYWORD_FUNCTION = "search_substring"   # sql: works on Lakehouse RT and SQL warehouses; "search_word" (whole words) is not on RT; "" = vector only
+SEARCH_CANDIDATES = 40                  # sql: the best N by vector and by keyword go into the fusion
+VS_ENDPOINT = "secure_docs_vs"          # vector_search only
+EMBEDDING_ENDPOINT = "databricks-gte-large-en"   # pay-per-token; embeds the chunks (pipeline) and the questions (readers need CAN QUERY)
 EMBEDDING_DIM = 1024
 
 # ---- Field extraction (03_extract_fields) --------------------------------------------------------------------------
@@ -161,9 +170,9 @@ def build_chunks(doc_ids=None):
     WHEN NOT MATCHED THEN INSERT *
     WHEN NOT MATCHED BY SOURCE {scope} THEN DELETE""")
     spark.sql(f"DROP TABLE {S}._chunk_stage")
-    # One table per level feeds that level's index, and holds only an opaque id and the vector: no text, no doc_id.
-    # A search returns ids; the text comes only from `chunks`, through its row filter.
-    for l in LEVELS:
+    # vector_search: one table per level feeds that level's index, and holds only an opaque id and the vector: no text,
+    # no doc_id. A search returns ids; the text comes only from `chunks`, through its row filter.
+    for l in (LEVELS if SEARCH_BACKEND == "vector_search" else []):
         spark.sql(f"""CREATE TABLE IF NOT EXISTS {idx_table(l['level'])} (vec_id STRING, embedding ARRAY<FLOAT>)
                       TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
         spark.sql(f"""
@@ -183,7 +192,11 @@ def vs_client():
 
 
 def sync_indexes(wait=True):
-    """Creates the endpoint and one index per level if missing; otherwise syncs them. Waits until each holds its table."""
+    """vector_search: creates the endpoint and one index per level if missing; otherwise syncs them, and waits until each
+    holds its table. The sql backend has no index: nothing to do."""
+    if SEARCH_BACKEND != "vector_search":
+        print(f"SEARCH_BACKEND = {SEARCH_BACKEND!r}: no index to sync (search reads `chunks` directly)")
+        return
     from databricks.sdk.service.vectorsearch import (DeltaSyncVectorIndexSpecRequest, EmbeddingVectorColumn,
                                                       EndpointType, PipelineType, VectorIndexType)
     w = vs_client()
@@ -232,27 +245,75 @@ def sync_indexes(wait=True):
 
 # COMMAND ----------
 
-def secure_search(query, k=5):
-    """Searches every level's index the caller may query, then returns the hits the caller may read in `chunks`.
+def embed_query(query):
+    """The question's vector, from the pay-per-token embedding endpoint (Lakehouse RT cannot call ai_query)."""
+    return [float(x) for x in vs_client().serving_endpoints.query(name=EMBEDDING_ENDPOINT, input=query).data[0].embedding]
 
-    The indexes hold only opaque ids and vectors, so the text (and doc_id) of a hit comes only from `chunks`, whose row
-    filter applies the levels, categories and custom rules. The index grants decide which levels can be searched at
-    all. Asks each index for more than k hits, since some may be filtered out."""
+
+_STOP = set("a an and are as at be by for from has have in is it of on or that the this to was were what when where which who why with how".split())
+
+
+def search_sql(query, vec, k=5):
+    """The sql backend's statement: exact vector ranking plus keyword ranking over `chunks`, fused by reciprocal rank.
+    Plain SQL, so an app can send the same statement (as the reader) to Lakehouse RT or any SQL warehouse."""
+    lit = "ARRAY(" + ", ".join(f"{x:.6f}F" for x in vec) + ")"
+    n = int(SEARCH_CANDIDATES)
+    terms = [t for t in dict.fromkeys(re.findall(r"[A-Za-z0-9][A-Za-z0-9\-']+", query.lower())) if len(t) > 2 and t not in _STOP]
+    kw = ""
+    if KEYWORD_FUNCTION and terms:
+        hits = " + ".join(f"CAST({KEYWORD_FUNCTION}(text, {sql_str(t)}) AS INT)" for t in terms)
+        kw = f""",
+k AS (SELECT chunk_id, row_number() OVER (ORDER BY hits DESC, chunk_id) AS r
+      FROM (SELECT chunk_id, {hits} AS hits FROM {S}.chunks) WHERE hits > 0)"""
+    ranks = "SELECT chunk_id, r FROM v WHERE r <= {n}".format(n=n) + (f" UNION ALL SELECT chunk_id, r FROM k WHERE r <= {n}" if kw else "")
+    return f"""WITH v AS (SELECT chunk_id, sim, row_number() OVER (ORDER BY sim DESC) AS r
+           FROM (SELECT chunk_id, vector_cosine_similarity(embedding, {lit}) AS sim FROM {S}.chunks)){kw},
+f AS (SELECT chunk_id, sum(1.0 / (60 + r)) AS score FROM ({ranks}) GROUP BY chunk_id)
+SELECT c.chunk_id, c.doc_id, c.level, round(f.score, 5) AS score, round(v.sim, 4) AS similarity, c.text
+FROM f JOIN {S}.chunks c USING (chunk_id) JOIN v USING (chunk_id)
+ORDER BY f.score DESC LIMIT {int(k)}"""
+
+
+def _run_on_warehouse(sql):
+    from databricks.sdk.service.sql import Disposition, Format
+    import pandas as pd
+    r = vs_client().statement_execution.execute_statement(warehouse_id=SEARCH_WAREHOUSE_ID, statement=sql, wait_timeout="50s",
+                                                          format=Format.JSON_ARRAY, disposition=Disposition.INLINE)
+    if r.status.state.value != "SUCCEEDED":
+        raise RuntimeError(r.status.error.message if r.status.error else r.status.state)
+    cols = [c.name for c in r.manifest.schema.columns]
+    return pd.DataFrame((r.result.data_array or []) if r.result else [], columns=cols)
+
+
+def secure_search(query, k=5):
+    """Returns (hits as a pandas DataFrame, a note). Every hit has passed the caller's row filter on `chunks`.
+
+    sql: one statement over `chunks` (see search_sql), on SEARCH_WAREHOUSE_ID or this notebook's compute.
+    vector_search: each level's index the caller may query returns opaque ids; their text comes from `chunks`."""
+    import pandas as pd
+    t0 = time.time()
+    vec = embed_query(query)
+    t1 = time.time()
+    if SEARCH_BACKEND == "sql":
+        sql = search_sql(query, vec, k)
+        out = _run_on_warehouse(sql) if SEARCH_WAREHOUSE_ID else spark.sql(sql).toPandas()
+        where = f"warehouse {SEARCH_WAREHOUSE_ID}" if SEARCH_WAREHOUSE_ID else "notebook compute"
+        return out, f"sql on {where}: embed {1000 * (t1 - t0):.0f} ms, search {1000 * (time.time() - t1):.0f} ms"
     w, hits, skipped = vs_client(), [], []
-    vec = [float(x) for x in spark.sql("SELECT ai_query(:e, :q) AS v", args={"e": EMBEDDING_ENDPOINT, "q": query}).first().v]
     for l in LEVELS:
         try:
             r = w.vector_search_indexes.query_index(index_name=idx_name(l["level"]), columns=["vec_id"],
                                                     query_vector=vec, num_results=4 * k)
             hits += [(row[0], float(row[-1])) for row in (r.result.data_array or [])]
-        except Exception as e:  # no SELECT on this level's index
+        except Exception:  # no SELECT on this level's index
             skipped.append(l["level"])
+    note = f"vector_search: embed {1000 * (t1 - t0):.0f} ms; levels not searchable: {skipped or 'none'}"
     if not hits:
-        return spark.createDataFrame([], "chunk_id STRING, doc_id STRING, level STRING, score DOUBLE, text STRING"), skipped
+        return pd.DataFrame(columns=["chunk_id", "doc_id", "level", "score", "text"]), note
     spark.createDataFrame(hits, "vec_id STRING, score DOUBLE").createOrReplaceTempView("hits")
     out = spark.sql(f"""SELECT c.chunk_id, c.doc_id, c.level, h.score, c.text
-                        FROM hits h JOIN {S}.chunks c USING (vec_id) ORDER BY h.score DESC LIMIT {int(k)}""")
-    return out, skipped
+                        FROM hits h JOIN {S}.chunks c USING (vec_id) ORDER BY h.score DESC LIMIT {int(k)}""").toPandas()
+    return out, note
 
 
 # COMMAND ----------

@@ -1,20 +1,22 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 02 Chunks and indexes: labelled chunks, one Vector Search index per level
+# MAGIC # 02 Chunks: labelled, embedded chunks (and, optionally, Vector Search indexes)
 # MAGIC
 # MAGIC 1. Splits each document's text into overlapping chunks (`CHUNK_WORDS`, `CHUNK_OVERLAP` in `_config`) in `chunks`.
 # MAGIC 2. Labels each chunk with its document's level and categories, **raised** by any `CHUNK_MARKINGS` found in the
 # MAGIC    chunk and by `chunk_labels.csv`, if present in the landing volume. A chunk is never less restricted than its
 # MAGIC    document.
-# MAGIC 3. Embeds each new or changed chunk (`ai_query` on `EMBEDDING_ENDPOINT`), and copies each level's vectors into
-# MAGIC    `chunks_<level>`, which feeds the index `chunks_<level>_idx`.
+# MAGIC 3. Embeds each new or changed chunk (`ai_query` on the pay-per-token `EMBEDDING_ENDPOINT`) into `chunks.embedding`.
+# MAGIC 4. `SEARCH_BACKEND = "vector_search"` only: copies each level's vectors into `chunks_<level>`, feeding the index
+# MAGIC    `chunks_<level>_idx`.
 # MAGIC
 # MAGIC Reruns merge, so only changed chunks are re-embedded.
 # MAGIC
-# MAGIC **Why the indexes hold no text.** An index returns whatever it stores to anyone with SELECT on it, and its grant is
-# MAGIC per level only. So each index holds just an opaque `vec_id` (a hash of the chunk id) and the vector. A search
-# MAGIC returns ids, and the text comes only from `chunks`, whose row filter (04) applies the levels, categories and custom
-# MAGIC rules. `secure_search` in `_config` does both steps.
+# MAGIC **Search.** The default, `"sql"`, needs no index: `secure_search` (in `_config`) scores every chunk the reader may
+# MAGIC see with `vector_cosine_similarity`, blended with keyword matches, in one statement over `chunks`, so the row
+# MAGIC filter applies. Run it on Lakehouse RT for speed (about 0.2 s over a million chunks). With `"vector_search"`, each
+# MAGIC index holds only an opaque `vec_id` and the vector, because an index returns what it stores to anyone with SELECT
+# MAGIC on it; a hit's text still comes only through `chunks`.
 
 # COMMAND ----------
 
@@ -43,9 +45,12 @@ assert missing.count() == 0, missing.limit(20).toPandas()
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## The indexes
+# MAGIC ## The indexes (vector_search only), and a search
 
 # COMMAND ----------
 
 sync_indexes()
+res, note = secure_search("late delivery complaint", k=5)
+print(note)
+display(res)
 print("Next, 03_extract_fields")

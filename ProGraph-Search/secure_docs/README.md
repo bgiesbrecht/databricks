@@ -1,16 +1,17 @@
 # secure_docs: secure document search with the FILE type
 
-Six notebooks, no other files: no wheels, no parquet, no package downloads. Settings live in `_config`, and each step
+Six notebooks, no other files: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
 | Notebook | Does |
 |---|---|
 | `_config` | settings (catalog, schema, levels, clearance, fields, search) and shared helpers |
 | `01_load_and_parse` | creates the schema and volumes; copies each new labelled file into its level's volume; `doc_files` (a `FILE EXTERNAL` reference with level and categories); parses the text into `parsed_text` |
-| `02_chunks_and_index` | labelled chunks (never less restricted than the document); embeddings; one Vector Search index per level |
+| `02_chunks_and_index` | labelled chunks (never less restricted than the document) and their embeddings; with `SEARCH_BACKEND = "vector_search"`, one Vector Search index per level |
 | `03_extract_fields` | `ai_extract` of the fields per document type (`FIELDS` in `_config`) into `doc_fields` |
 | `04_security` | `level_rank`, `clearance`, `can_read`, `custom_access` (your rules), row filters, grants (printed unless `APPLY_GRANTS`), an audit and a search check |
-| `05_reclassify` | applies changed labels in either direction: copy the file, check its checksum, update the reference, then delete the old copy; moves the chunks between indexes; `reclass_log` |
+| `05_reclassify` | applies changed labels in either direction: copy the file, check its checksum, update the reference, then delete the old copy; relabels the chunks (and, with vector_search, moves them between indexes); `reclass_log` |
 
 ## Requirements
 
@@ -18,10 +19,14 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
   a few minutes to take effect.
 - Serverless notebooks with **Environment version 6 or later**, or Databricks Runtime 18 LTS or later. Set the
   version in each notebook's Environment panel, or in the job.
-- `ai_parse_document`, `ai_extract` and `ai_query`, plus the embedding endpoint (`databricks-gte-large-en` by default).
-- A Vector Search endpoint; `02` creates it if missing.
-- Privileges for whoever runs the pipeline: create schemas, volumes, tables and functions in the catalog. Readers
-  need CAN QUERY on the embedding endpoint to search.
+- `ai_parse_document`, `ai_extract` and `ai_query`, plus the pay-per-token embedding endpoint
+  (`databricks-gte-large-en` by default).
+- For search, one of:
+  - **Lakehouse RT** (recommended) or any SQL warehouse, with `SEARCH_BACKEND = "sql"` and its id in
+    `SEARCH_WAREHOUSE_ID`. Leave the id empty to search on the notebook's compute, which works but is slower.
+  - **Vector Search**, with `SEARCH_BACKEND = "vector_search"`. `02` creates the endpoint if missing.
+- Privileges for whoever runs the pipeline: create schemas, volumes, tables and functions in the catalog. To
+  search, readers need CAN QUERY on the embedding endpoint and, for the sql backend, CAN USE on the search warehouse.
 
 ## Run it
 
@@ -52,15 +57,41 @@ defaults to `document`. `doc_id` defaults to the file name without its extension
 |---|---|---|
 | A volume per level | the **files** | READ VOLUME for the principals cleared for that level (and higher) |
 | Row filters | `doc_files`, `parsed_text`, `chunks`, `doc_fields` | `doc_access` = `can_read(level, categories)` and `custom_access(doc_id, level, categories)` |
-| Index grants | which levels can be searched | SELECT on `chunks_<level>_idx`. The indexes hold only an opaque id and the vector, so a hit's text comes only through the row-filtered `chunks` |
+| Search | the same rows as `chunks` | **sql** (default): one statement over `chunks`, so the row filter applies, with no index. **vector_search**: SELECT on `chunks_<level>_idx` decides which levels can be searched. The indexes hold only an opaque id and the vector, so a hit's text still comes only through `chunks` |
+
+## Search
+
+`secure_search(question)` in `_config` embeds the question with the pay-per-token model endpoint. Lakehouse RT can't
+call `ai_query`, so the vector is computed first and written into the SQL as a FLOAT array. Then:
+
+- **sql:** `search_sql` builds one statement:
+  - an exact ranking by `vector_cosine_similarity(embedding, <question>)` over every chunk the reader may see;
+  - a keyword ranking (`search_substring` on the question's words, by number of words matched);
+  - the best `SEARCH_CANDIDATES` of each, fused by reciprocal rank.
+
+  It is plain SQL, so an app can send the same statement, as the reader, to the warehouse. `search_substring` works
+  on Lakehouse RT and on SQL warehouses; `search_word` (whole words only) is not available on Lakehouse RT.
+- **vector_search:** queries each level's index the reader may query, then reads those ids' text from `chunks`.
+
+Measured on a Large Lakehouse RT warehouse, as exact search over synthetic 1,024-dimension chunks (median of 4 runs,
+server execution time):
+
+| Chunks | Execution | At the client, through the API |
+|---:|---:|---:|
+| 41 | 21–23 ms | 0.33 s |
+| 100,000 | about 170 ms | 0.47 s |
+| 1,000,000 (3.8 GB of vectors) | 185–210 ms | 0.48–0.64 s |
+
+Embedding the question adds 0.2–0.6 s. With a reader cleared for less, the row filter returned only their rows at
+the same speed (measured on 41 and 100,000 chunks).
 
 **What we tested.** We ran these as a service principal cleared for `cui_basic` without the PROPIN category, in a
 test workspace:
 - **Rows:** in all four tables, it saw only public rows and the `cui_basic` rows without PROPIN.
 - **Files:** it was denied files in the `cui_specified` volume, and the index feed tables.
-- **Search:** it was denied the `cui_specified` index. The other indexes returned ids only; asking for text failed
-  (`Requested columns to fetch are not present in index`). Of its 9 `cui_basic` hits, only the 4 without PROPIN came
-  back through `chunks`.
+- **Search (vector_search):** it was denied the `cui_specified` index. The other indexes returned ids only; asking
+  for text failed (`Requested columns to fetch are not present in index`). Of its 9 `cui_basic` hits, only the 4
+  without PROPIN came back through `chunks`. The sql backend reads `chunks` itself, so it sees exactly those rows.
 - **Reclassification:** after `05`, it saw a document moved down from `cui_specified` to public, as a row and as a
   file, and it lost documents moved up to PROPIN.
 
@@ -81,7 +112,8 @@ test workspace:
 ## FILE type notes (Beta, December 2026)
 
 - **`copy_file`:** the argument is `if_file_exists` (`'error'`, `'overwrite'` or `'skip'`). The copy keeps the
-  checksum (an ETag), which `05` uses to verify a move.
+  checksum (an ETag), which `05` uses to verify a move. `copy_file` returns the ETag in quotes (`ETAG:"…"`) and
+  `to_file` without them (`ETAG:…`), so compare without the quotes.
 - **Declare FILE columns:** a FILE column must be declared `FILE EXTERNAL` or `FILE MANAGED`. `CREATE TABLE AS
   SELECT` fails with one, and so does `INSERT ... VALUES (to_file(...))`. Create the table, then `INSERT ... SELECT`.
 - **Missing files:** `to_file` and `CAST(f AS ...)` raise an error for a missing file; `try_to_file` and `try_cast`
