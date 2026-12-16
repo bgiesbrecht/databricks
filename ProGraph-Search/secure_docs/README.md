@@ -1,12 +1,13 @@
 # secure_docs: secure document search with the FILE type
 
-Six notebooks, no other files: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+Seven notebooks, no other files: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
 a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
 | Notebook | Does |
 |---|---|
 | `_config` | settings (catalog, schema, levels, clearance, fields, search) and shared helpers |
+| `00_labels_from_folder` | optional: for documents already in a volume (such as the earlier kit's 3,000), copies them into landing and writes a `labels.csv` from their folders, by `RULE` |
 | `01_load_and_parse` | creates the schema and volumes; copies each new labelled file into its level's volume; `doc_files` (a `FILE EXTERNAL` reference with level and categories); parses the text into `parsed_text` |
 | `02_chunks_and_index` | labelled chunks (never less restricted than the document) and their embeddings; with `SEARCH_BACKEND = "vector_search"`, one Vector Search index per level |
 | `03_extract_fields` | `ai_extract` of the fields per document type (`FIELDS` in `_config`) into `doc_fields` |
@@ -31,9 +32,15 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
 ## Run it
 
 1. Edit `_config`: at least `CATALOG`, `SCHEMA`, `LEVELS`, `CLEARANCE`, `READERS_GROUP` and `FIELDS`.
-2. Run `01_load_and_parse` once. It creates the volumes, then stops and tells you where to upload.
-3. Upload the documents to `/Volumes/<catalog>/<schema>/landing/files/` (any folder layout), and `labels.csv` to
-   `/Volumes/<catalog>/<schema>/landing/labels.csv`.
+2. Get the documents and `labels.csv` into the landing volume, in one of two ways:
+   - **Documents already in a volume** (such as the earlier kit's `/Volumes/<catalog>/prograph_search/kit/docs/`):
+     set `SOURCE_DIR` and `RULE` in `00_labels_from_folder` and run it. `RULE = "prograph_demo"` gives the earlier
+     kit's 150 CUI documents (the 8 hand-picked as `cui_specified` + `PRVCY`, the 142 hash-picked as `cui_basic`).
+     Check the `labels.csv` it writes.
+   - **New documents:** run `01_load_and_parse` once (it creates the volumes, then stops), upload the documents to
+     `/Volumes/<catalog>/<schema>/landing/files/` (any folder layout) and `labels.csv` to
+     `/Volumes/<catalog>/<schema>/landing/labels.csv`.
+3. `FIELDS` in `_config` holds the earlier kit's fields for its 29 document types, plus a default (`*`) for others.
 4. Run `01` → `02` → `03` → `04`. Check the grants `04` prints, then set `APPLY_GRANTS = True` and rerun `04`, or run
    them yourself.
 5. When labels change, edit `labels.csv` and run `05_reclassify`.
