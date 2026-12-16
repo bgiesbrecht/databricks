@@ -1,6 +1,6 @@
 # secure_docs: secure document search with the FILE type
 
-Nine notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+Ten notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
 a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
@@ -13,6 +13,7 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
 | `03_extract_fields` | `ai_extract` of the fields per document type (`FIELDS` in `_config`) into `doc_fields` |
 | `03b_resolve_facts` | resolves the extracted event facts to TPC-H keys and dates in `doc_facts` (event type, nation key, start and end), in the shape the ProGraph A1 mapping reads |
 | `04_security` | `level_rank`, `clearance`, `can_read`, `custom_access` (your rules), row filters, grants (printed unless `APPLY_GRANTS`), an audit and a search check |
+| `_wordlists` | the earlier kit's company-name word lists, built from code (seeded, Faker 40.63.0); 06 loads it |
 | `06_search_and_graph` | installs ProGraph from wheels on a volume, searches (on Lakehouse RT), shows the hits' resolved facts and asks ProGraph which key-account orders each strike found puts at risk |
 | `05_reclassify` | applies changed labels in either direction: copy the file, check its checksum, update the reference, then delete the old copy; relabels the chunks (and, with vector_search, moves them between indexes); `reclass_log` |
 
@@ -137,18 +138,22 @@ the SPARQL. Before running it:
 1. Download `wheels.zip` from the release
    https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293 and unzip it (16 `.whl` files,
    ProGraph 1.4.4 and its dependencies, built for Python 3.12 on Linux).
-2. `CREATE VOLUME IF NOT EXISTS <catalog>.<schema>.wheels;` and upload the `.whl` files to it (Catalog Explorer,
+2. Also download `faker-40.63.0-py3-none-any.whl` (https://pypi.org/project/Faker/40.63.0/#files; pure Python, no
+   dependencies on Linux). 06 builds the company names with it.
+3. `CREATE VOLUME IF NOT EXISTS <catalog>.<schema>.wheels;` and upload the 17 `.whl` files to it (Catalog Explorer,
    Upload to this volume). Or set `PROGRAPH_WHEELS` to wherever they are.
-3. In `_config`, set `TPCH_SCHEMA` and `GRAPH_WAREHOUSE_ID` to a **serverless or Pro SQL warehouse**. ProGraph connects through the
+4. In `_config`, set `TPCH_SCHEMA` and `GRAPH_WAREHOUSE_ID` to a **serverless or Pro SQL warehouse**. ProGraph connects through the
    SQL connector, which speaks Thrift, and Lakehouse RT does not accept Thrift. Search still runs on
    `SEARCH_WAREHOUSE_ID` (Lakehouse RT).
 
 **Key accounts without the earlier kit.** The strike question asks about key-account customers. 06 rebuilds the
 earlier kit's 300 key accounts from TPC-H by that kit's own rule (`KEY_ACCOUNTS = "rule"`: in six nations, customers
 with at least 3 orders from mid-1994 to mid-1996, the first 10 per nation and segment by a fixed hash). On TPC-H SF100
-it gives the same 300 customers. The rule needs no files. Customers are named as the documents name them (03b keeps
-the printed name of each printed customer number), else by TPC-H's `c_name`. The earlier kit's invented names for
-every customer came from word lists in its parquet files, which this kit does not use. `KEY_ACCOUNTS = "documents"`
+it gives the same 300 customers. The rule needs no files. **Company names:** the earlier kit invented a name for every
+TPC-H customer and supplier from seeded word lists. `_wordlists` builds those lists from the earlier kit's own code
+(Faker 40.63.0), and 06 applies its name views (`pmod(xxhash64(key, salt), n)`) once, into `customer_names` and
+`supplier_names`. Checked against the earlier kit's tables on SF100: 15,000,000 of 15,000,000 customer names and
+1,000,000 of 1,000,000 supplier names identical, and the same 300 key accounts. `KEY_ACCOUNTS = "documents"`
 takes the customers whose numbers the documents print instead (235 of the 300). To use the earlier kit's
 `customer_ka` and `supplier_n` as they are, set `GRAPH_KIT_SCHEMA`.
 

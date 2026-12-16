@@ -135,6 +135,7 @@ COUNTRY_ALIASES = {"USA": "UNITED STATES", "US": "UNITED STATES", "U.S.": "UNITE
 # ---- Search, then the graph (06_search_and_graph) -------------------------------------------------------------------
 PROGRAPH_WHEELS = ""                  # volume folder holding the ProGraph wheels; "" = /Volumes/<CATALOG>/<SCHEMA>/wheels
 PROGRAPH_VERSION = "1.4.4+g675a293"   # the version tested with this kit
+FAKER_VERSION = "40.63.0"             # builds the earlier kit's company names (_wordlists); must be this version
 TPCH_SCHEMA = "samples.tpch_sf100"    # TPC-H, read only
 GRAPH_KIT_SCHEMA = ""                 # optional: the earlier kit's schema, to use its customer_ka and supplier_n; ""
                                       # = 06 builds them from TPC-H (see KEY_ACCOUNTS)

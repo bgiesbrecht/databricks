@@ -12,9 +12,11 @@
 # MAGIC cleared for a strike article gets neither the article nor its orders.
 # MAGIC
 # MAGIC **Key accounts.** `KEY_ACCOUNTS = "rule"` (default) rebuilds the earlier kit's 300 key accounts from TPC-H by its
-# MAGIC own rule (the same list); `"documents"` takes the customers whose numbers the documents print. Customers are named
-# MAGIC as the documents name them (from 03b), else by TPC-H's `c_name`. 06 writes `key_accounts` and the views
-# MAGIC `graph_customers` and `graph_suppliers`; set `GRAPH_KIT_SCHEMA` to use the earlier kit's tables instead.
+# MAGIC own rule (the same list); `"documents"` takes the customers whose numbers the documents print. Every customer and
+# MAGIC supplier gets the company name the documents print: the earlier kit's word lists, built from code by `_wordlists`
+# MAGIC with Faker `FAKER_VERSION` (add its wheel to the wheels volume), and its name views. 06 writes `key_accounts`, the
+# MAGIC `wl_*` tables, `customer_names`, `supplier_names` (once) and the views `graph_customers` and `graph_suppliers`. Set
+# MAGIC `GRAPH_KIT_SCHEMA` to use the earlier kit's `customer_ka` and `supplier_n` instead.
 # MAGIC
 # MAGIC **Needs.** In `_config`: `TPCH_SCHEMA` and `GRAPH_WAREHOUSE_ID`, a serverless or Pro SQL warehouse: ProGraph connects
 # MAGIC through the SQL connector, whose protocol Lakehouse RT does not accept. Search still runs on Lakehouse RT. The ProGraph
@@ -35,13 +37,21 @@ if not os.path.isdir(WHEELS) or not [f for f in os.listdir(WHEELS) if f.startswi
     raise FileNotFoundError(f"No ProGraph wheel in {WHEELS}. Download wheels.zip from "
                             "https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293, unzip it "
                             f"and upload its .whl files to {WHEELS} (CREATE VOLUME IF NOT EXISTS {S}.wheels first).")
-subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-index", "--find-links", WHEELS,
-                       f"prograph=={PROGRAPH_VERSION}", "databricks-sql-connector"])
+pkgs = [f"prograph=={PROGRAPH_VERSION}", "databricks-sql-connector"]
+if not GRAPH_KIT_SCHEMA:   # the company names are built from code with Faker (see _wordlists)
+    assert [f for f in os.listdir(WHEELS) if f.startswith(f"faker-{FAKER_VERSION}")], (
+        f"No faker-{FAKER_VERSION} wheel in {WHEELS}: add faker-{FAKER_VERSION}-py3-none-any.whl (pypi.org/project/Faker)")
+    pkgs.append(f"faker=={FAKER_VERSION}")
+subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-index", "--find-links", WHEELS, *pkgs])
 dbutils.library.restartPython()
 
 # COMMAND ----------
 
 # MAGIC %run ./_config
+
+# COMMAND ----------
+
+# MAGIC %run ./_wordlists
 
 # COMMAND ----------
 
@@ -246,15 +256,34 @@ else:                  # from TPC-H and the documents
     numbered = f"SELECT DISTINCT cust_key FROM {S}.doc_facts WHERE cust_key IS NOT NULL"
     spark.sql(f"""CREATE OR REPLACE TABLE {S}.key_accounts COMMENT 'Key accounts for 06 (KEY_ACCOUNTS = {KEY_ACCOUNTS})'
                   AS {rule if KEY_ACCOUNTS == 'rule' else numbered.replace('cust_key', 'cust_key AS c_custkey', 1)}""")
+    # The company names the documents print: the earlier kit's word lists (built from code, _wordlists) and its name
+    # views, pmod(xxhash64(key, salt), n). Built once into customer_names and supplier_names.
+    if not (spark.catalog.tableExists(f"{S}.customer_names") and spark.catalog.tableExists(f"{S}.supplier_names")):
+        import pandas as pd
+        for name, cols in build().items():
+            spark.createDataFrame(pd.DataFrame(cols)).write.mode("overwrite").option("overwriteSchema", "true") \
+                .saveAsTable(f"{S}.{name}")
+        spark.sql(f"""CREATE OR REPLACE TABLE {S}.customer_names COMMENT 'The earlier kit company name of every TPC-H customer' AS
+        SELECT c.c_custkey, r.root || ' ' || d.descriptor || ' ' || sx.suffix AS company_name
+        FROM {TPCH_SCHEMA}.customer c
+        JOIN {S}.wl_customer_root r      ON r.idx = pmod(xxhash64(CAST(c.c_custkey AS BIGINT), CAST(1 AS BIGINT)), 400)
+        JOIN {S}.wl_segment_descriptor d ON d.segment = c.c_mktsegment AND d.idx = pmod(xxhash64(CAST(c.c_custkey AS BIGINT), CAST(2 AS BIGINT)), 8)
+        JOIN {S}.wl_nation_suffix sx     ON sx.n_nationkey = c.c_nationkey AND sx.idx = pmod(xxhash64(CAST(c.c_custkey AS BIGINT), CAST(3 AS BIGINT)), 3)""")
+        spark.sql(f"""CREATE OR REPLACE TABLE {S}.supplier_names COMMENT 'The earlier kit company name of every TPC-H supplier' AS
+        SELECT s.s_suppkey, r.root || ' ' || l.descriptor || ' ' || sx.suffix AS company_name
+        FROM {TPCH_SCHEMA}.supplier s
+        JOIN {S}.wl_supplier_root r  ON r.idx = pmod(xxhash64(CAST(s.s_suppkey AS BIGINT), CAST(11 AS BIGINT)), 300)
+        JOIN {S}.wl_supplier_line l  ON l.idx = pmod(xxhash64(CAST(s.s_suppkey AS BIGINT), CAST(12 AS BIGINT)), 12)
+        JOIN {S}.wl_nation_suffix sx ON sx.n_nationkey = s.s_nationkey AND sx.idx = pmod(xxhash64(CAST(s.s_suppkey AS BIGINT), CAST(13 AS BIGINT)), 3)""")
+        print("company names built:", spark.table(f"{S}.customer_names").count(), "customers,",
+              spark.table(f"{S}.supplier_names").count(), "suppliers")
     spark.sql(f"""CREATE OR REPLACE VIEW {S}.graph_customers
-    COMMENT 'TPC-H customers; key_account from key_accounts; company_name: the name the documents use, else c_name'
-    AS SELECT c.*, coalesce(d.company_name, c.c_name) AS company_name, k.c_custkey IS NOT NULL AS key_account
-    FROM {TPCH_SCHEMA}.customer c
-    LEFT JOIN {S}.key_accounts k ON k.c_custkey = c.c_custkey
-    LEFT JOIN (SELECT cust_key, mode(cust_name_printed_as) AS company_name FROM {S}.doc_facts
-               WHERE cust_key IS NOT NULL AND cust_name_printed_as IS NOT NULL GROUP BY cust_key) d ON d.cust_key = c.c_custkey""")
-    spark.sql(f"""CREATE OR REPLACE VIEW {S}.graph_suppliers COMMENT 'TPC-H suppliers, company_name = s_name'
-    AS SELECT s.*, s.s_name AS company_name FROM {TPCH_SCHEMA}.supplier s""")
+    COMMENT 'TPC-H customers with their company names (customer_names) and key_account (key_accounts)'
+    AS SELECT c.*, n.company_name, k.c_custkey IS NOT NULL AS key_account
+    FROM {TPCH_SCHEMA}.customer c JOIN {S}.customer_names n ON n.c_custkey = c.c_custkey
+    LEFT JOIN {S}.key_accounts k ON k.c_custkey = c.c_custkey""")
+    spark.sql(f"""CREATE OR REPLACE VIEW {S}.graph_suppliers COMMENT 'TPC-H suppliers with their company names'
+    AS SELECT s.*, n.company_name FROM {TPCH_SCHEMA}.supplier s JOIN {S}.supplier_names n ON n.s_suppkey = s.s_suppkey""")
     customers, suppliers = f"{S}.graph_customers", f"{S}.graph_suppliers"
     n_ka = spark.table(f"{S}.key_accounts").count()
     print(f"key accounts ({KEY_ACCOUNTS}): {n_ka} customers")
