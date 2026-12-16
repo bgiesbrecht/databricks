@@ -13,12 +13,15 @@
 
 # COMMAND ----------
 
-REEXTRACT = False
+REEXTRACT = False           # True: extract every document again (after changing FIELDS)
+REEXTRACT_TYPES = []        # or just these document types again, for example ["news_item"]
 
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.doc_fields (doc_id STRING, type STRING, field STRING, value STRING,
   level STRING, categories ARRAY<STRING>, extracted_at TIMESTAMP)""")
 if REEXTRACT:
     spark.sql(f"DELETE FROM {S}.doc_fields WHERE true")
+elif REEXTRACT_TYPES:
+    spark.sql(f"DELETE FROM {S}.doc_fields WHERE type IN ({', '.join(sql_str(t) for t in REEXTRACT_TYPES)})")
 
 default = FIELDS.get("*", [])
 cases = " ".join(f"WHEN {sql_str(t)} THEN to_json(ai_extract(p.text, {sql_arr(fs)}))"

@@ -92,11 +92,35 @@ FIELDS = {
     "demand_letter": ["invoice number", "amount outstanding", "due date", "days overdue", "pay-by deadline", "customer name"],
     "breach_notice": ["agreement number", "supplier name", "cure deadline", "worst delay in days"],
     "arbitration_summary": ["file number", "amount claimed", "date notice served"],
-    "news_item": ["date of the event", "company named"],
+    "news_item": ["date of the event", "company named", "event type", "country", "port or city",
+                  "start date of the event", "expected end date"],
     "recall_notice": ["recall reference", "brand", "date of this document"],
-    "trade_advisory": ["measure number", "effective date", "tariff heading"],
+    "trade_advisory": ["measure number", "effective date", "tariff heading", "country of origin", "material"],
     "insurance_claim": ["claim number", "bill of lading number", "amount claimed", "invoice value"],
 }
+
+# ---- Resolving facts to keys (03b_resolve_facts) ------------------------------------------------------------------
+# Which extracted field gives which fact, by document type; the lowest priority number wins when several answer.
+FACT_ROLES = [
+    # (type, field, role, priority)
+    ("news_item", "event type", "event_type", 1),
+    ("news_item", "country", "country", 1),
+    ("news_item", "port or city", "port", 1),
+    ("news_item", "start date of the event", "event_start", 1),
+    ("news_item", "date of the event", "event_start", 2),
+    ("news_item", "expected end date", "event_end", 1),
+    ("trade_advisory", "country of origin", "country", 1),
+    ("trade_advisory", "effective date", "effective_date", 1),
+    ("trade_advisory", "material", "material", 1),
+    ("*", "document date", "doc_date", 9),
+]
+EVENT_TYPES = ["strike", "lockout", "port closure", "blockade", "storm", "typhoon", "hurricane", "flood", "fire",
+               "earthquake", "embargo", "sanction", "recall"]   # an extracted event type is resolved to the first it contains
+TYPE_EVENT = {"recall_notice": "recall", "trade_advisory": "import licence measure"}   # types that are an event themselves
+NATION_TABLE = "samples.tpch_sf100.nation"   # countries resolve to its n_nationkey by n_name
+COUNTRY_ALIASES = {"USA": "UNITED STATES", "US": "UNITED STATES", "U.S.": "UNITED STATES", "UNITED STATES OF AMERICA": "UNITED STATES",
+                   "UK": "UNITED KINGDOM", "U.K.": "UNITED KINGDOM", "GREAT BRITAIN": "UNITED KINGDOM", "BRITAIN": "UNITED KINGDOM",
+                   "ENGLAND": "UNITED KINGDOM", "RUSSIAN FEDERATION": "RUSSIA", "PRC": "CHINA", "THE NETHERLANDS": "NETHERLANDS"}
 
 # ---- File types ----------------------------------------------------------------------------------------------------
 PARSE_EXT = ["pdf", "docx", "doc", "pptx", "ppt", "png", "jpg", "jpeg"]           # read with ai_parse_document
@@ -154,6 +178,12 @@ def copy_files(pairs_sql, if_exists="skip"):
         SELECT src, dst, copy_file(to_file(src), destination => dst, if_file_exists => {sql_str(if_exists)}), current_timestamp()
         FROM ({pairs_sql})""").first()
     return int(r["num_inserted_rows"]) if r is not None and "num_inserted_rows" in r.asDict() else None
+
+
+def doc_tables():
+    """The tables that carry a document's level and categories: row-filtered by 04, relabelled by 05."""
+    return ["doc_files", "parsed_text", "chunks", "doc_fields"] + (
+        ["doc_facts"] if spark.catalog.tableExists(f"{S}.doc_facts") else [])
 
 
 def build_chunks(doc_ids=None):

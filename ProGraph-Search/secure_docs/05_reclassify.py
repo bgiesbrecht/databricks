@@ -97,7 +97,7 @@ def relabel(doc_id, level, categories, reason):
                   current_user(), current_timestamp(), 'copied'""",
               args={"d": doc_id, "fl": cur.level, "l": level, "o": old_uri, "n": new_uri, "ck": ck, "r": reason})
     # The derived tables first, then doc_files. The WHERE clauses read only doc_id, never the FILE column.
-    for t in ("parsed_text", "doc_fields"):
+    for t in [t for t in doc_tables() if t not in ("doc_files", "chunks")]:
         spark.sql(f"UPDATE {S}.{t} SET level = :l, categories = {cats} WHERE doc_id = :d", args={"d": doc_id, "l": level})
     spark.sql(f"""UPDATE {S}.doc_files SET level = :l, categories = {cats}, f = to_file(:n),
                   label_changed_at = current_timestamp() WHERE doc_id = :d""", args={"d": doc_id, "l": level, "n": new_uri})
@@ -127,7 +127,7 @@ leftover = [d for d in behind if d not in done]
 if leftover:
     print(len(leftover), "documents' derived rows were behind their labels (an earlier run stopped):", leftover[:20])
 if behind:
-    for t in ("parsed_text", "doc_fields"):
+    for t in [t for t in doc_tables() if t not in ("doc_files", "chunks")]:
         spark.sql(f"""MERGE INTO {S}.{t} t USING (SELECT doc_id, level, categories FROM {S}.doc_files) d ON t.doc_id = d.doc_id
                       WHEN MATCHED AND (t.level <> d.level OR t.categories <> d.categories)
                       THEN UPDATE SET t.level = d.level, t.categories = d.categories""")

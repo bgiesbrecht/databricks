@@ -1,6 +1,6 @@
 # secure_docs: secure document search with the FILE type
 
-Seven notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+Eight notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
 a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
@@ -11,6 +11,7 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
 | `01_load_and_parse` | creates the schema and volumes; copies each new labelled file into its level's volume; `doc_files` (a `FILE EXTERNAL` reference with level and categories); parses the text into `parsed_text` |
 | `02_chunks_and_index` | labelled chunks (never less restricted than the document) and their embeddings; with `SEARCH_BACKEND = "vector_search"`, one Vector Search index per level |
 | `03_extract_fields` | `ai_extract` of the fields per document type (`FIELDS` in `_config`) into `doc_fields` |
+| `03b_resolve_facts` | resolves the extracted event facts to TPC-H keys and dates in `doc_facts` (event type, nation key, start and end), in the shape the ProGraph A1 mapping reads |
 | `04_security` | `level_rank`, `clearance`, `can_read`, `custom_access` (your rules), row filters, grants (printed unless `APPLY_GRANTS`), an audit and a search check |
 | `05_reclassify` | applies changed labels in either direction: copy the file, check its checksum, update the reference, then delete the old copy; relabels the chunks (and, with vector_search, moves them between indexes); `reclass_log` |
 
@@ -41,7 +42,7 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
      `/Volumes/<catalog>/<schema>/landing/files/` (any folder layout) and `labels.csv` to
      `/Volumes/<catalog>/<schema>/landing/labels.csv`.
 3. `FIELDS` in `_config` holds the earlier kit's fields for its 29 document types, plus a default (`*`) for others.
-4. Run `01` → `02` → `03` → `04`. Check the grants `04` prints, then set `APPLY_GRANTS = True` and rerun `04`, or run
+4. Run `01` → `02` → `03` → `03b` → `04`. Check the grants `04` prints, then set `APPLY_GRANTS = True` and rerun `04`, or run
    them yourself.
 5. When labels change, edit `labels.csv` and run `05_reclassify`.
 
@@ -118,6 +119,33 @@ test workspace:
 - `READERS_GROUP` gets a `clearance` row for the lowest level, so it reads public documents.
 - The pipeline principal gets a `clearance` row for everything (`*`), because it must see every row to merge and
   update it.
+
+## From documents to the graph (ProGraph)
+
+`03b_resolve_facts` turns what a document says into keys a graph query can join on. For example, `news_item-001`:
+
+| fact | extracted (03) | resolved (03b) |
+|---|---|---|
+| `event_type` | `strike` (or "strike by dock workers…") | `strike`, the first of `EVENT_TYPES` it contains |
+| `event_nation_key` | `Germany` | `7`: `upper(trim())`, `COUNTRY_ALIASES`, then `n_name` in `NATION_TABLE` |
+| `event_start` / `event_end` | `12.06.1995` / `23.06.1995` | `1995-06-12` / `1995-06-23`, by `parse_date` |
+
+To query them with ProGraph, use the ProGraph-Search A1 mapping (`src/kit/a1/a1_mapping.yaml`) with two sources changed:
+
+```yaml
+sources:
+  doc_fields: {table: "<catalog>.<schema>.doc_facts"}
+  doc_lines:  {table: "<catalog>.<schema>.doc_facts_lines"}
+```
+
+Leave the other sources as they are (the earlier kit's `customer_ka` and `supplier_n`, and TPC-H). The strike question
+("which key-account orders were in transit through the strike?") then works unchanged. On the test documents it
+returned the earlier kit's 9 orders in 8.5 s on TPC-H SF100. `doc_facts` carries the row filter, so a reader sees the
+facts only of documents they may read.
+
+03b resolves **event facts only**. `order_key`, `cust_key` and `supp_key` stay NULL, and `doc_facts_lines` is empty;
+the earlier kit's 05_resolve_to_keys resolves those from its customer and supplier name books. After changing
+`FIELDS`, re-extract just the affected types with `REEXTRACT_TYPES` in 03.
 
 ## Say plainly (in a demo, and to reviewers)
 

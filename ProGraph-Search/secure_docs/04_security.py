@@ -40,6 +40,14 @@ spark.sql(f"INSERT INTO {S}.level_rank VALUES " +
 
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.clearance (principal STRING, max_level STRING, categories ARRAY<STRING>,
   note STRING) COMMENT 'Who may read what: a group or user, the highest level, the categories (* for all)'""")
+bad = [f"{p!r}: level {lvl!r}" for p, lvl, _ in CLEARANCE if lvl not in RANK]
+bad += [f"{p!r}: categories must be a list, not {cats!r}" for p, _, cats in CLEARANCE if not isinstance(cats, (list, tuple))]
+assert not bad, ("CLEARANCE entries are (principal, highest level, [categories]); the level must be one of "
+                 f"{list(RANK)}. Fix these in _config:\n  " + "\n  ".join(bad))
+stale = spark.sql(f"SELECT principal, max_level FROM {S}.clearance WHERE max_level NOT IN ({', '.join(sql_str(l) for l in RANK)})"
+                  ).collect() if spark.catalog.tableExists(f"{S}.clearance") else []
+assert not stale, (f"clearance has rows with an unknown level (an earlier run seeded them): {[tuple(r) for r in stale]}. "
+                   f"Fix or delete them: DELETE FROM {S}.clearance WHERE max_level NOT IN ({', '.join(sql_str(l) for l in RANK)})")
 top = max(LEVELS, key=lambda l: l["rank"])["level"]
 # READERS_GROUP may read public documents; the pipeline must see every row to merge and update it.
 seed = [(READERS_GROUP, LEVELS[0]["level"], [])] + CLEARANCE + [(ME, top, ["*"])]
@@ -89,7 +97,7 @@ RETURN {S}.can_read(p_level, p_categories) AND {S}.custom_access(p_doc_id, p_lev
 
 # COMMAND ----------
 
-for t in ("doc_files", "parsed_text", "chunks", "doc_fields"):
+for t in doc_tables():
     spark.sql(f"ALTER TABLE {S}.{t} SET ROW FILTER {S}.doc_access ON (doc_id, level, categories)")
     print("row filter on", t)
 
@@ -104,11 +112,11 @@ for t in ("doc_files", "parsed_text", "chunks", "doc_fields"):
 
 # COMMAND ----------
 
-doc_tables = ["doc_files", "parsed_text", "chunks", "doc_fields"]
+filtered = doc_tables()
 grants = []
 for p, lvl, _ in [(READERS_GROUP, LEVELS[0]["level"], [])] + CLEARANCE:
     grants += [f"GRANT USE CATALOG ON CATALOG `{CATALOG}` TO `{p}`", f"GRANT USE SCHEMA ON SCHEMA {S} TO `{p}`"]
-    grants += [f"GRANT SELECT ON TABLE {S}.{t} TO `{p}`" for t in doc_tables]
+    grants += [f"GRANT SELECT ON TABLE {S}.{t} TO `{p}`" for t in filtered]
     for l in LEVELS:
         if l["rank"] <= RANK[lvl]:
             grants.append(f"GRANT READ VOLUME ON VOLUME {S}.{l['volume']} TO `{p}`")
