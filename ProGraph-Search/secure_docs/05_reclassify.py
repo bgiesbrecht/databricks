@@ -90,8 +90,7 @@ def relabel(doc_id, level, categories, reason):
     if VOL[level] != VOL[cur.level]:
         new_uri = VOL[level] + old_uri[len(VOL[cur.level]):]
         # 'overwrite' makes a retry after a failed step safe
-        spark.sql("SELECT copy_file(to_file(:o), destination => :n, if_file_exists => 'overwrite').uri",
-                  args={"o": old_uri, "n": new_uri}).collect()
+        copy_files(f"SELECT {sql_str(old_uri)} AS src, {sql_str(new_uri)} AS dst", if_exists="overwrite")
         ck = check_copy(doc_id, old_uri, new_uri)
     cats = sql_arr(categories)
     spark.sql(f"""INSERT INTO {S}.reclass_log SELECT :d, :fl, :l, {sql_arr(list(cur.categories))}, {cats}, :o, :n, :ck, :r,
@@ -171,8 +170,10 @@ for r in pending:
 
 vol_case = "CASE " + " ".join(f"WHEN d.level = '{l}' THEN '{VOL[l]}/'" for l in RANK) + " END"
 misplaced = spark.sql(f"SELECT doc_id, level, f.uri FROM {S}.doc_files d WHERE NOT (d.f.uri LIKE '%' || {vol_case} || '%')").count()
-left = spark.sql(f"""SELECT doc_id, old_uri FROM {S}.reclass_log
-                     WHERE status = 'done' AND old_uri <> new_uri AND try_to_file(old_uri) IS NOT NULL""")
+# An old copy is left over if it still exists and is not the document's current file (a document can move back).
+left = spark.sql(f"""SELECT g.doc_id, g.old_uri FROM {S}.reclass_log g JOIN {S}.doc_files d USING (doc_id)
+                     WHERE g.status = 'done' AND g.old_uri <> g.new_uri
+                       AND g.old_uri <> replace(d.f.uri, 'dbfs:', '') AND try_to_file(g.old_uri) IS NOT NULL""")
 still_behind = spark.sql(f"""SELECT DISTINCT c.doc_id FROM {S}.chunks c JOIN {S}.doc_files d USING (doc_id)
                              WHERE c.doc_level <> d.level OR size(array_except(d.categories, c.categories)) > 0""").count()
 n_pending = spark.sql(f"SELECT count(*) FROM {S}.reclass_log WHERE status = 'copied'").first()[0]

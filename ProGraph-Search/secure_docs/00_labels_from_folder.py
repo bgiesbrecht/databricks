@@ -58,10 +58,8 @@ print(n, "documents under", SOURCE_DIR)
 
 # COMMAND ----------
 
-# collect() so every copy runs: a count over the result could let the optimizer skip the copies it does not need
-copied = spark.sql(f"""SELECT copy_file(to_file(src_path), destination => '{LANDING_DIR}/files/' || rel,
-                                 if_file_exists => 'skip').uri AS uri FROM src""").collect()
-print(len(copied), "files in", f"{LANDING_DIR}/files/")
+copied = copy_files(f"SELECT src_path AS src, '{LANDING_DIR}/files/' || rel AS dst FROM src", if_exists="skip")
+print(copied, "files copied (or already there) into", f"{LANDING_DIR}/files/")
 
 # The earlier demo's hand-picked CUI documents (its 09_security); only meaningful for those 3,000 documents.
 HAND = ["news_item-001", "recall_notice-006", "customer_po-123", "invoice-123", "order_ack-123",

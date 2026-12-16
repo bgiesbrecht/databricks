@@ -126,7 +126,7 @@ test workspace:
   search results, not raw files.
 - **With vector_search, the indexes leak similarity, not text:** a reader with SELECT on a level's index can probe
   scores of chunks in that level whose categories hide them. The sql backend has no such gap.
-- **Some tables are protected by grants alone:** `reclass_log`, `clearance`, `level_rank`, the `chunks_<level>` tables
+- **Some tables are protected by grants alone:** `reclass_log`, `_file_copies`, `clearance`, `level_rank`, the `chunks_<level>` tables
   (vector_search) and `_chunk_stage` (left only if 02 fails mid-way). 04 grants nobody SELECT on them; keep it so.
 - **The landing volume keeps a copy of every file,** and `doc_files.source_path` shows readers where it is. Keep
   landing readable by the pipeline only.
@@ -142,6 +142,8 @@ test workspace:
 
 ## FILE type notes (Beta, December 2026)
 
+- **`copy_file` must store its result** from Databricks Runtime 19.18: in a SELECT it fails with "`copy_file` writes
+  a file and is not allowed here", so the kit runs it in `INSERT INTO _file_copies ...` (`copy_files` in `_config`).
 - **`copy_file`:** the argument is `if_file_exists` (`'error'`, `'overwrite'` or `'skip'`). The copy keeps the
   checksum (an ETag), which `05` uses to verify a move. `copy_file` returns the ETag in quotes (`ETAG:"…"`) and
   `to_file` without them (`ETAG:…`), so compare without the quotes.

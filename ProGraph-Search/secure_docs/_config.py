@@ -143,6 +143,19 @@ def parse_categories(s):
 
 # COMMAND ----------
 
+def copy_files(pairs_sql, if_exists="skip"):
+    """Copies files. `pairs_sql` is a SELECT returning `src` and `dst` (full /Volumes paths).
+
+    From Databricks Runtime 19.18, copy_file runs only in a statement that stores its result (INSERT, UPDATE or
+    MERGE), so each copy's FILE value is stored in `_file_copies`, a pipeline-only log. Returns the number copied."""
+    spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}._file_copies (src STRING, dst STRING, f FILE EXTERNAL, at TIMESTAMP)
+                  COMMENT 'Pipeline only: every copy_file the kit ran'""")
+    r = spark.sql(f"""INSERT INTO {S}._file_copies
+        SELECT src, dst, copy_file(to_file(src), destination => dst, if_file_exists => {sql_str(if_exists)}), current_timestamp()
+        FROM ({pairs_sql})""").first()
+    return int(r["num_inserted_rows"]) if r is not None and "num_inserted_rows" in r.asDict() else None
+
+
 def build_chunks(doc_ids=None):
     """Chunks every document in parsed_text (or just doc_ids) into `chunks`, labelled; then refreshes chunks_<level>.
 
