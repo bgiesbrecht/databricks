@@ -1,6 +1,6 @@
 # secure_docs: secure document search with the FILE type
 
-Seven notebooks, no other files: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+Seven notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
 a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
@@ -49,8 +49,8 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
 
 ```
 path,level,categories,type,doc_id
-invoices/inv-001.pdf,public,,invoice,
-news/item-007.html,cui_basic,PROPIN,news_item,
+invoices/inv-001.pdf,public,,invoice,inv-001
+news/item-007.html,cui_basic,PROPIN,news_item,item-007
 hr/memo-3.docx,cui_specified,PRVCY;PROPIN,memo,
 ```
 
@@ -76,7 +76,9 @@ call `ai_query`, so the vector is computed first and written into the SQL as a F
   - a keyword ranking (`search_substring` on the question's words, by number of words matched);
   - the best `SEARCH_CANDIDATES` of each, fused by reciprocal rank.
 
-  It is plain SQL, so an app can send the same statement, as the reader, to the warehouse. `search_substring` works
+  It is plain SQL, so an app can send the same statement, as the reader, to the warehouse. It reads only `chunks`.
+  **Lakehouse RT cannot read tables with a FILE column** (`doc_files` fails with `Table contains FILE columns but
+  does not have the required 'fileType' ... feature`), so query `doc_files` and open files on a SQL warehouse. `search_substring` works
   on Lakehouse RT and on SQL warehouses; `search_word` (whole words only) is not available on Lakehouse RT.
 - **vector_search:** queries each level's index the reader may query, then reads those ids' text from `chunks`.
 
@@ -113,8 +115,30 @@ test workspace:
   correlated `EXISTS` over one table and `p_doc_id IN (SELECT ...)` both work.
 - **Clearance adds up:** a caller gets the highest level and all the categories of every `clearance` row for them
   or their groups.
+- `READERS_GROUP` gets a `clearance` row for the lowest level, so it reads public documents.
 - The pipeline principal gets a `clearance` row for everything (`*`), because it must see every row to merge and
   update it.
+
+## Say plainly (in a demo, and to reviewers)
+
+- **Files are protected per volume, not per category or custom rule.** A `cui_basic` reader can open any file in the
+  `cui_basic` volume by its path, PROPIN included. Categories and `custom_access` protect rows, chunks, fields and
+  search results, not raw files.
+- **With vector_search, the indexes leak similarity, not text:** a reader with SELECT on a level's index can probe
+  scores of chunks in that level whose categories hide them. The sql backend has no such gap.
+- **Some tables are protected by grants alone:** `reclass_log`, `clearance`, `level_rank`, the `chunks_<level>` tables
+  (vector_search) and `_chunk_stage` (left only if 02 fails mid-way). 04 grants nobody SELECT on them; keep it so.
+- **The landing volume keeps a copy of every file,** and `doc_files.source_path` shows readers where it is. Keep
+  landing readable by the pipeline only.
+- **A chunk raised by a marking is protected in `chunks` and search only.** The document's full text stays in
+  `parsed_text` and in the file, at the document's level. For real protection, label the document itself higher.
+- **Levels are ranked for simplicity.** CUI Basic and CUI Specified are handling categories rather than a strict
+  hierarchy; if that matters, use separate levels with their own volumes and clearance rows.
+- **No categories (or NULL) means no category restriction.** Readers need clearance for every category on a row.
+- **`clearance` is the source of truth.** 04 only seeds it from `CLEARANCE` (rows already there win), so change
+  access in the table, not by editing `_config`.
+- **Reclassification is not instant:** until 05 finishes, a moved document's old copy still exists in its old
+  volume. Rerun 05 until it reports nothing pending.
 
 ## FILE type notes (Beta, December 2026)
 

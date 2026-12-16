@@ -11,7 +11,7 @@
 # COMMAND ----------
 
 # ---- Where everything goes -----------------------------------------------------------------------------------------
-CATALOG = "main"
+CATALOG = ""          # required: the catalog to create the schema in
 SCHEMA = "secure_docs"
 
 # Upload the documents to /Volumes/<CATALOG>/<SCHEMA>/<LANDING>/files/ (any folder layout) and labels.csv to
@@ -107,6 +107,7 @@ TEXT_EXT = ["txt", "md", "csv", "json", "xml", "eml", "x12", "edi", "html", "htm
 # ---- Derived names and helpers (no settings below) ----------------------------------------------------------------
 import json, re, time
 
+assert CATALOG and SCHEMA, "Set CATALOG (and SCHEMA) in _config"
 S = f"{CATALOG}.{SCHEMA}"
 VOL = {l["level"]: f"/Volumes/{CATALOG}/{SCHEMA}/{l['volume']}" for l in LEVELS}
 RANK = {l["level"]: l["rank"] for l in LEVELS}
@@ -148,17 +149,27 @@ def build_chunks(doc_ids=None):
     MERGE, not replace, so the indexes' change feeds carry only what changed."""
     where = "" if doc_ids is None else "WHERE p.doc_id IN (" + ", ".join(sql_str(d) for d in doc_ids) + ")"
     step = CHUNK_WORDS - CHUNK_OVERLAP
-    marks = " ".join(
-        f"WHEN text RLIKE {sql_str(m['pattern'])} THEN named_struct('rank', {RANK[m['level']]}, 'cats', {sql_arr(m['categories'])})"
-        for m in CHUNK_MARKINGS)
-    mark_expr = f"CASE {marks} END" if marks else "CAST(NULL AS STRUCT<rank: INT, cats: ARRAY<STRING>>)"
+    bad_marks = [m for m in CHUNK_MARKINGS if m["level"] not in RANK]
+    assert not bad_marks, f"CHUNK_MARKINGS with a level not in LEVELS: {bad_marks}"
+    # Every matching marking counts: the highest level, and all their categories (not just the first match).
+    mark_rank = "greatest(" + ", ".join(["0"] + [f"CASE WHEN text RLIKE {sql_str(m['pattern'])} THEN {RANK[m['level']]} ELSE 0 END"
+                                                 for m in CHUNK_MARKINGS]) + ")"
+    mark_cats = "concat(" + ", ".join(["CAST(array() AS ARRAY<STRING>)"] + [
+        f"CASE WHEN text RLIKE {sql_str(m['pattern'])} THEN {sql_arr(m['categories'])} ELSE CAST(array() AS ARRAY<STRING>) END"
+        for m in CHUNK_MARKINGS]) + ")"
     rank_to_level = "CASE " + " ".join(f"WHEN {{r}} = {l['rank']} THEN '{l['level']}'" for l in LEVELS) + " END"
     level_rank = "CASE " + " ".join(f"WHEN {{c}} = '{l['level']}' THEN {l['rank']}" for l in LEVELS) + " END"
     has_csv = bool(dbutils.fs.ls(LANDING_DIR) and [f for f in dbutils.fs.ls(LANDING_DIR) if f.name == "chunk_labels.csv"])
     spark.sql(f"""CREATE OR REPLACE TEMPORARY VIEW chunk_label_csv AS
-      SELECT doc_id, CAST(chunk_no AS INT) AS chunk_no, level, categories FROM
+      SELECT trim(doc_id) AS doc_id, CAST(trim(chunk_no) AS INT) AS chunk_no, lower(trim(level)) AS level, categories,
+             chunk_no AS chunk_no_raw FROM
       {f"read_files('{LANDING_DIR}/chunk_labels.csv', format => 'csv', header => true, schema => 'doc_id STRING, chunk_no STRING, level STRING, categories STRING')"
        if has_csv else "VALUES (CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS STRING)) AS t(doc_id, chunk_no, level, categories) WHERE false"}""")
+    # A chunk label that names no known level must stop the run: ignoring it would leave the chunk at a lower level.
+    bad = [f"{r.doc_id},{r.chunk_no_raw}: level {r.level!r}" for r in spark.sql(
+        "SELECT * FROM chunk_label_csv WHERE level IS NULL OR level NOT IN (" + ", ".join(sql_str(l) for l in RANK)
+        + ") OR chunk_no IS NULL OR doc_id IS NULL OR doc_id = ''").collect()]
+    assert not bad, "chunk_labels.csv rows with an unknown level, or no doc_id or chunk_no:\n  " + "\n  ".join(bad[:50])
     spark.sql(rf"""
     CREATE OR REPLACE TEMPORARY VIEW new_chunks AS
     WITH w AS (
@@ -168,17 +179,17 @@ def build_chunks(doc_ids=None):
       SELECT doc_id, type, level, categories, i AS chunk_no, array_join(slice(words, i * {step} + 1, {CHUNK_WORDS}), ' ') AS text
       FROM w LATERAL VIEW explode(sequence(0, greatest(CAST(ceil((size(words) - {CHUNK_OVERLAP}) / {step}.0) AS INT), 1) - 1)) s AS i),
     m AS (
-      SELECT c.*, {mark_expr} AS mark,
+      SELECT c.*, {mark_rank} AS mark_rank, {mark_cats} AS mark_cats,
              {level_rank.format(c='x.level')} AS csv_rank,
              transform(split(coalesce(x.categories, ''), '[;,|]'), t -> upper(trim(t))) AS csv_cats
       FROM c LEFT JOIN chunk_label_csv x ON x.doc_id = c.doc_id AND x.chunk_no = c.chunk_no)
     SELECT concat(doc_id, '#', CAST(chunk_no AS STRING)) AS chunk_id, doc_id, type, chunk_no, text,
-           {rank_to_level.format(r="greatest(" + level_rank.format(c='level') + ", coalesce(mark.rank, 0), coalesce(csv_rank, 0))")} AS level,
-           array_sort(array_distinct(filter(concat(categories, coalesce(mark.cats, array()), csv_cats), t -> t <> ''))) AS categories,
+           {rank_to_level.format(r="greatest(" + level_rank.format(c='level') + ", mark_rank, coalesce(csv_rank, 0))")} AS level,
+           array_sort(array_distinct(filter(concat(categories, mark_cats, csv_cats), t -> t <> ''))) AS categories,
            level AS doc_level
     FROM m""")
-    bad = spark.sql("SELECT count(*) FROM new_chunks WHERE level IS NULL").first()[0]
-    assert bad == 0, f"{bad} chunks have an unknown level (check chunk_labels.csv)"
+    n_null = spark.sql("SELECT count(*) FROM new_chunks WHERE level IS NULL").first()[0]
+    assert n_null == 0, f"{n_null} chunks have no level: a document's level is not in LEVELS"
     spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.chunks (chunk_id STRING, doc_id STRING, type STRING, chunk_no INT, text STRING,
                   level STRING, categories ARRAY<STRING>, doc_level STRING, vec_id STRING, embedding ARRAY<FLOAT>)""")
     # Staged once, so each changed chunk is embedded once (a MERGE may read its source more than once). Text that did

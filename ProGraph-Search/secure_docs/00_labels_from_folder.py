@@ -16,7 +16,7 @@
 # MAGIC
 # MAGIC | `RULE` | Levels |
 # MAGIC |---|---|
-# MAGIC | `"prograph_demo"` | the earlier kit's 150 CUI documents (the same ones): the 8 picked by hand for the dock-strike story as `cui_specified` with `PRVCY`, the 142 picked by hash as `cui_basic`; the rest `public` |
+# MAGIC | `"prograph_demo"` | for the earlier ProGraph-Search demo documents only: the same 150 CUI documents as before, the 8 that demo picked by hand (a news item about a port strike and the order documents it affects) as `cui_specified` with `PRVCY`, the 142 picked by hash as `cui_basic`; the rest `public`. On other documents the hand-picked ids simply match nothing |
 # MAGIC | `"all_public"` | every document `public`, to edit by hand |
 
 # COMMAND ----------
@@ -63,6 +63,7 @@ copied = spark.sql(f"""SELECT copy_file(to_file(src_path), destination => '{LAND
                                  if_file_exists => 'skip').uri AS uri FROM src""").collect()
 print(len(copied), "files in", f"{LANDING_DIR}/files/")
 
+# The earlier demo's hand-picked CUI documents (its 09_security); only meaningful for those 3,000 documents.
 HAND = ["news_item-001", "recall_notice-006", "customer_po-123", "invoice-123", "order_ack-123",
         "invoice-045", "order_ack-045", "edi_810-039"]
 if RULE == "prograph_demo":

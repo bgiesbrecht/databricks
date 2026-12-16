@@ -3,15 +3,19 @@
 # MAGIC # 05 Reclassify: change a document's level or categories, in either direction
 # MAGIC
 # MAGIC The new labels come from `labels.csv` (every loaded document whose labels there differ from `doc_files`), plus
-# MAGIC any listed in `CHANGES` below. For each document:
+# MAGIC any listed in `CHANGES` below. Three phases, with `reclass_log` as a journal, so that rerunning after a failure at
+# MAGIC any point finishes the job:
 # MAGIC
-# MAGIC 1. **level changes the volume:** `copy_file` into the new level's volume; check the copy's checksum matches;
-# MAGIC 2. update the labels (and the FILE reference) in `doc_files`, `parsed_text` and `doc_fields`;
-# MAGIC 3. **only then** delete the old copy, so a failure never leaves a reference to a missing file;
-# MAGIC 4. log it in `reclass_log`.
+# MAGIC 1. **Per document.** If the level changes the volume, `copy_file` into the new level's volume and check the copy
+# MAGIC    (size and ETag re-read from both files; contents hashed if the ETags differ). Journal it (`status = 'copied'`).
+# MAGIC    Then the labels: `parsed_text` and `doc_fields` first, then `doc_files` (labels and the FILE reference).
+# MAGIC 2. **Chunks.** Relabel the chunks of those documents, and of any document whose chunks are behind its labels
+# MAGIC    (a failed earlier run). With vector_search, they also move between indexes.
+# MAGIC 3. **Old copies.** Delete each journaled old copy whose document now points at the new one, then mark it `done`.
+# MAGIC    A copy is deleted only once nothing refers to it.
 # MAGIC
-# MAGIC Then the documents' chunks are relabelled. With the sql search backend that is all: search reads `chunks`. With
-# MAGIC vector_search, the chunks also move between the `chunks_<level>` tables and the indexes are synced.
+# MAGIC Until phase 3 finishes, a moved document's old copy still exists in the old volume, readable by that volume's
+# MAGIC readers. Rerun this notebook until it reports nothing pending.
 
 # COMMAND ----------
 
@@ -19,8 +23,8 @@
 
 # COMMAND ----------
 
-# Extra changes not in labels.csv: (doc_id, new level, [categories], reason). Note: labels.csv wins on the next run
-# unless you also change it there.
+# Extra changes not in labels.csv: (doc_id, new level, [categories], reason). labels.csv wins on the next run unless
+# you change it there too, so prefer editing labels.csv.
 CHANGES = [
     # ("news_item-001", "public", [], "released 2026-12-15"),
 ]
@@ -29,11 +33,13 @@ REASON = "labels.csv"
 # COMMAND ----------
 
 import os
-from datetime import datetime, timezone
 
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.reclass_log (doc_id STRING, from_level STRING, to_level STRING,
   from_categories ARRAY<STRING>, to_categories ARRAY<STRING>, old_uri STRING, new_uri STRING, checksum STRING,
-  reason STRING, by STRING, at TIMESTAMP)""")
+  reason STRING, by STRING, at TIMESTAMP, status STRING)""")
+if "status" not in spark.table(f"{S}.reclass_log").columns:   # a log made by an earlier version
+    spark.sql(f"ALTER TABLE {S}.reclass_log ADD COLUMNS (status STRING)")
+    spark.sql(f"UPDATE {S}.reclass_log SET status = 'done' WHERE status IS NULL")
 
 csv = f"{LANDING_DIR}/labels.csv"
 spark.sql(rf"""CREATE OR REPLACE TEMPORARY VIEW csv_labels AS
@@ -52,76 +58,130 @@ print(len(todo), "documents to reclassify")
 
 # COMMAND ----------
 
-def reclassify(doc_id, level, categories, reason):
-    cur = spark.sql(f"SELECT level, categories, f.uri AS uri, f.checksum AS checksum FROM {S}.doc_files WHERE doc_id = :d",
-                    args={"d": doc_id}).first()
+# MAGIC %md
+# MAGIC ## Phase 1: copy, check, journal, relabel
+
+# COMMAND ----------
+
+norm = lambda c: (c or "").replace('"', "")   # copy_file quotes the ETag; to_file does not
+
+
+def check_copy(doc_id, old_uri, new_uri):
+    """Re-reads both files. Same size and ETag, or (multipart ETags are not content hashes) the same SHA-256."""
+    r = spark.sql("""SELECT to_file(:o).size AS os, to_file(:n).size AS ns, to_file(:o).checksum AS oc,
+                            to_file(:n).checksum AS nc""", args={"o": old_uri, "n": new_uri}).first()
+    if r.os != r.ns:
+        raise AssertionError(f"{doc_id}: the copy is {r.ns} bytes, the original {r.os}; nothing changed")
+    if norm(r.oc) == norm(r.nc):
+        return norm(r.nc)
+    h = spark.sql("""SELECT sha2(CAST(to_file(:o) AS BINARY), 256) AS oh, sha2(CAST(to_file(:n) AS BINARY), 256) AS nh""",
+                  args={"o": old_uri, "n": new_uri}).first()
+    if h.oh != h.nh:
+        raise AssertionError(f"{doc_id}: the copy's contents differ from the original's; nothing changed")
+    return "SHA256:" + h.nh
+
+
+def relabel(doc_id, level, categories, reason):
+    cur = spark.sql(f"SELECT level, categories, f.uri AS uri FROM {S}.doc_files WHERE doc_id = :d", args={"d": doc_id}).first()
     if cur is None:
         raise ValueError(f"{doc_id} is not loaded (or the pipeline cannot see it: check its clearance row)")
     old_uri = cur.uri.replace("dbfs:", "")
-    new_uri = old_uri
+    new_uri, ck = old_uri, None
     if VOL[level] != VOL[cur.level]:
         new_uri = VOL[level] + old_uri[len(VOL[cur.level]):]
-        # 1. copy, and check the copy before anything points at it. 'overwrite' makes a retry after a failed step safe.
-        ck = spark.sql("SELECT copy_file(to_file(:o), destination => :n, if_file_exists => 'overwrite').checksum AS ck",
-                       args={"o": old_uri, "n": new_uri}).first().ck
-        # copy_file and to_file write the same ETag with and without quotes: compare without them
-        norm = lambda c: (c or "").replace('"', "")
-        assert norm(ck) == norm(cur.checksum), f"{doc_id}: checksum of the copy {ck} differs from {cur.checksum}; nothing changed"
-    # 2. the labels and the reference. The WHERE reads only doc_id: never the FILE column.
-    a = {"d": doc_id, "l": level, "n": new_uri}
+        # 'overwrite' makes a retry after a failed step safe
+        spark.sql("SELECT copy_file(to_file(:o), destination => :n, if_file_exists => 'overwrite').uri",
+                  args={"o": old_uri, "n": new_uri}).collect()
+        ck = check_copy(doc_id, old_uri, new_uri)
     cats = sql_arr(categories)
-    spark.sql(f"""UPDATE {S}.doc_files SET level = :l, categories = {cats}, f = to_file(:n),
-                  label_changed_at = current_timestamp() WHERE doc_id = :d""", args=a)
+    spark.sql(f"""INSERT INTO {S}.reclass_log SELECT :d, :fl, :l, {sql_arr(list(cur.categories))}, {cats}, :o, :n, :ck, :r,
+                  current_user(), current_timestamp(), 'copied'""",
+              args={"d": doc_id, "fl": cur.level, "l": level, "o": old_uri, "n": new_uri, "ck": ck, "r": reason})
+    # The derived tables first, then doc_files. The WHERE clauses read only doc_id, never the FILE column.
     for t in ("parsed_text", "doc_fields"):
         spark.sql(f"UPDATE {S}.{t} SET level = :l, categories = {cats} WHERE doc_id = :d", args={"d": doc_id, "l": level})
-    # 3. the old copy goes only now
-    if new_uri != old_uri:
-        os.remove(old_uri)
-    spark.sql(f"""INSERT INTO {S}.reclass_log SELECT :d, :fl, :l, {sql_arr(list(cur.categories))}, {cats}, :o, :n, :ck, :r,
-                  current_user(), current_timestamp()""",
-              args={"d": doc_id, "fl": cur.level, "l": level, "o": old_uri, "n": new_uri,
-                    "ck": cur.checksum, "r": reason})
+    spark.sql(f"""UPDATE {S}.doc_files SET level = :l, categories = {cats}, f = to_file(:n),
+                  label_changed_at = current_timestamp() WHERE doc_id = :d""", args={"d": doc_id, "l": level, "n": new_uri})
     return cur.level, old_uri, new_uri
 
 
 done = []
 for d, (lvl, cats, why) in sorted(todo.items()):
-    frm, o, n = reclassify(d, lvl, cats, why)
+    frm, o, n = relabel(d, lvl, cats, why)
     done.append(d)
-    print(f"{d}: {frm} -> {lvl} {cats}" + (f"  (file moved to {n})" if n != o else "  (same volume)"))
+    print(f"{d}: {frm} -> {lvl} {cats}" + (f"  (file copied to {n})" if n != o else "  (same volume)"))
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Chunks follow, and the indexes
+# MAGIC ## Phase 2: chunks, including any left behind by an earlier run
 
 # COMMAND ----------
 
-if done:
-    display(build_chunks(done))
+behind = [r.doc_id for r in spark.sql(f"""
+  SELECT DISTINCT c.doc_id FROM {S}.chunks c JOIN {S}.doc_files d USING (doc_id)
+  WHERE c.doc_level <> d.level OR size(array_except(d.categories, c.categories)) > 0
+  UNION SELECT DISTINCT p.doc_id FROM {S}.parsed_text p JOIN {S}.doc_files d USING (doc_id)
+  WHERE p.level <> d.level OR p.categories <> d.categories""").collect()]
+fix = sorted(set(done) | set(behind))
+leftover = [d for d in behind if d not in done]
+if leftover:
+    print(len(leftover), "documents' derived rows were behind their labels (an earlier run stopped):", leftover[:20])
+if behind:
+    for t in ("parsed_text", "doc_fields"):
+        spark.sql(f"""MERGE INTO {S}.{t} t USING (SELECT doc_id, level, categories FROM {S}.doc_files) d ON t.doc_id = d.doc_id
+                      WHEN MATCHED AND (t.level <> d.level OR t.categories <> d.categories)
+                      THEN UPDATE SET t.level = d.level, t.categories = d.categories""")
+if fix:
+    display(build_chunks(fix))
     sync_indexes()
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Check: each file is in its level's volume, old copies are gone, chunks moved
+# MAGIC ## Phase 3: delete old copies that nothing refers to
 
 # COMMAND ----------
 
-if done:
-    ids = "(" + ", ".join(sql_str(d) for d in done) + ")"
-    vol_case = "CASE " + " ".join(f"WHEN d.level = '{l}' THEN '{VOL[l]}/'" for l in RANK) + " END"
-    chk = spark.sql(f"""
-    SELECT d.doc_id, d.level, d.f.uri LIKE '%' || {vol_case} || '%' AS in_its_volume,
-           try_to_file(g.old_uri) IS NULL OR g.old_uri = g.new_uri AS old_copy_gone,
-           count_if(c.doc_level <> d.level) AS stale_chunks
-    FROM {S}.doc_files d LEFT JOIN {S}.chunks c USING (doc_id) JOIN (SELECT doc_id, max_by(old_uri, at) AS old_uri, max_by(new_uri, at) AS new_uri
-                               FROM {S}.reclass_log GROUP BY doc_id) g USING (doc_id)
-    WHERE d.doc_id IN {ids} GROUP BY d.doc_id, d.level, d.f.uri, g.old_uri, g.new_uri""").toPandas()
-    display(chk)
-    assert chk.in_its_volume.all() and chk.old_copy_gone.all() and (chk.stale_chunks == 0).all(), chk
-    for l in (LEVELS if SEARCH_BACKEND == "vector_search" else []):  # each moved chunk is in exactly its level's table
-        n = spark.sql(f"""SELECT count(*) FROM {idx_table(l['level'])} t JOIN {S}.chunks c USING (vec_id)
-                          WHERE c.doc_id IN {ids} AND c.level <> '{l['level']}'""").first()[0]
-        assert n == 0, f"{n} chunks of the moved documents are still in {idx_table(l['level'])}"
+pending = spark.sql(f"""
+  SELECT g.doc_id, g.old_uri, g.new_uri, d.f.uri AS cur_uri, g.at
+  FROM {S}.reclass_log g JOIN {S}.doc_files d USING (doc_id) WHERE g.status = 'copied'""").collect()
+for r in pending:
+    cur = (r.cur_uri or "").replace("dbfs:", "")
+    if r.old_uri == r.new_uri:
+        status = "done"                      # same volume: nothing to delete
+    elif cur == r.new_uri:
+        if os.path.exists(r.old_uri):
+            os.remove(r.old_uri)
+        status = "done"
+    elif cur == r.old_uri:
+        status = "abandoned"                 # doc_files never switched: keep the old copy; relabel reruns the move
+    else:
+        status = "superseded"                # a later move replaced this one
+    spark.sql(f"UPDATE {S}.reclass_log SET status = :s WHERE doc_id = :d AND at = :at AND status = 'copied'",
+              args={"s": status, "d": r.doc_id, "at": r.at})
+    print(f"{r.doc_id}: {status}" + (f" (deleted {r.old_uri})" if status == "done" and r.old_uri != r.new_uri else ""))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Check: files in their level's volume, no old copies left, chunks and derived rows up to date
+
+# COMMAND ----------
+
+vol_case = "CASE " + " ".join(f"WHEN d.level = '{l}' THEN '{VOL[l]}/'" for l in RANK) + " END"
+misplaced = spark.sql(f"SELECT doc_id, level, f.uri FROM {S}.doc_files d WHERE NOT (d.f.uri LIKE '%' || {vol_case} || '%')").count()
+left = spark.sql(f"""SELECT doc_id, old_uri FROM {S}.reclass_log
+                     WHERE status = 'done' AND old_uri <> new_uri AND try_to_file(old_uri) IS NOT NULL""")
+still_behind = spark.sql(f"""SELECT DISTINCT c.doc_id FROM {S}.chunks c JOIN {S}.doc_files d USING (doc_id)
+                             WHERE c.doc_level <> d.level OR size(array_except(d.categories, c.categories)) > 0""").count()
+n_pending = spark.sql(f"SELECT count(*) FROM {S}.reclass_log WHERE status = 'copied'").first()[0]
+print(f"misplaced files {misplaced} | old copies left {left.count()} | documents with chunks behind {still_behind} | "
+      f"moves pending {n_pending}")
+assert misplaced == 0 and left.count() == 0 and still_behind == 0 and n_pending == 0, left.limit(20).toPandas()
+for l in (LEVELS if SEARCH_BACKEND == "vector_search" and fix else []):  # each chunk is in exactly its level's table
+    ids = "(" + ", ".join(sql_str(d) for d in fix) + ")"
+    n = spark.sql(f"""SELECT count(*) FROM {idx_table(l['level'])} t JOIN {S}.chunks c USING (vec_id)
+                      WHERE c.doc_id IN {ids} AND c.level <> '{l['level']}'""").first()[0]
+    assert n == 0, f"{n} chunks of the moved documents are still in {idx_table(l['level'])}"
 display(spark.sql(f"SELECT * FROM {S}.reclass_log ORDER BY at DESC LIMIT 50"))

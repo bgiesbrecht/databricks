@@ -41,8 +41,10 @@ spark.sql(f"INSERT INTO {S}.level_rank VALUES " +
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {S}.clearance (principal STRING, max_level STRING, categories ARRAY<STRING>,
   note STRING) COMMENT 'Who may read what: a group or user, the highest level, the categories (* for all)'""")
 top = max(LEVELS, key=lambda l: l["rank"])["level"]
-seed = CLEARANCE + [(ME, top, ["*"])]   # the pipeline must see every row to merge and update it
-spark.createDataFrame([(p, lvl, cats, "from _config" if p != ME else "runs the pipeline") for p, lvl, cats in seed],
+# READERS_GROUP may read public documents; the pipeline must see every row to merge and update it.
+seed = [(READERS_GROUP, LEVELS[0]["level"], [])] + CLEARANCE + [(ME, top, ["*"])]
+spark.createDataFrame([(p, lvl, cats, "runs the pipeline" if p == ME else "public readers" if p == READERS_GROUP
+                        else "from _config") for p, lvl, cats in seed],
                       "principal STRING, max_level STRING, categories ARRAY<STRING>, note STRING").createOrReplaceTempView("seed")
 spark.sql(f"""MERGE INTO {S}.clearance t USING seed s ON t.principal = s.principal
 WHEN NOT MATCHED THEN INSERT *""")   # seeds only: rows already in the table win
@@ -112,10 +114,19 @@ for p, lvl, _ in [(READERS_GROUP, LEVELS[0]["level"], [])] + CLEARANCE:
             grants.append(f"GRANT READ VOLUME ON VOLUME {S}.{l['volume']} TO `{p}`")
             if SEARCH_BACKEND == "vector_search":
                 grants.append(f"GRANT SELECT ON TABLE {idx_name(l['level'])} TO `{p}`")
+failed = {}
 for g in dict.fromkeys(grants):
     if APPLY_GRANTS:
-        spark.sql(g)
-    print(("ran   " if APPLY_GRANTS else "to run ") + g)
+        try:
+            spark.sql(g)
+            print("ran    " + g)
+        except Exception as e:  # most often: the group does not exist yet
+            failed[g] = str(e).splitlines()[0][:200]
+            print("FAILED " + g + "\n       " + failed[g])
+    else:
+        print("to run " + g)
+print("\nThe principals must exist first (account groups, users or service principals):",
+      sorted({READERS_GROUP} | {p for p, _, _ in CLEARANCE}))
 print(f"\nAlso, outside SQL: CAN QUERY on the serving endpoint {EMBEDDING_ENDPOINT} for every reader"
       + (f", and CAN USE on the warehouse {SEARCH_WAREHOUSE_ID}" if SEARCH_BACKEND == "sql" and SEARCH_WAREHOUSE_ID else "") + ".")
 
@@ -141,6 +152,9 @@ display(audit)
 
 # MAGIC %md
 # MAGIC ## Check, as you: the filters, the files and search
+# MAGIC
+# MAGIC **You see everything here:** the pipeline principal has a clearance row for every level and category (`*`). To
+# MAGIC see a denial, run these cells (or `secure_search`) as a user or service principal in one of the reader groups.
 
 # COMMAND ----------
 
@@ -154,4 +168,5 @@ QUALIFY row_number() OVER (PARTITION BY level ORDER BY doc_id) = 1 ORDER BY leve
 res, note = secure_search("late delivery complaint", k=5)
 print("search as", ME, "|", note)
 display(res)
+assert not failed, f"{len(failed)} grants failed (see above); create the missing principals, then rerun this notebook"
 print("Next: 05_reclassify, when labels change")
