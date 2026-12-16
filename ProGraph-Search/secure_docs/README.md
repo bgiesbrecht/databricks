@@ -1,6 +1,6 @@
 # secure_docs: secure document search with the FILE type
 
-Eight notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
+Nine notebooks and this README, nothing else: no wheels, no parquet, no package downloads. Search runs as SQL on Lakehouse RT or
 a SQL warehouse (no index), or optionally on Vector Search. Settings live in `_config`, and each step
 pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`.
 
@@ -13,6 +13,7 @@ pulls them in with `%run ./_config`. Bring your own documents and a `labels.csv`
 | `03_extract_fields` | `ai_extract` of the fields per document type (`FIELDS` in `_config`) into `doc_fields` |
 | `03b_resolve_facts` | resolves the extracted event facts to TPC-H keys and dates in `doc_facts` (event type, nation key, start and end), in the shape the ProGraph A1 mapping reads |
 | `04_security` | `level_rank`, `clearance`, `can_read`, `custom_access` (your rules), row filters, grants (printed unless `APPLY_GRANTS`), an audit and a search check |
+| `06_search_and_graph` | installs ProGraph from wheels on a volume, searches (on Lakehouse RT), shows the hits' resolved facts and asks ProGraph which key-account orders each strike found puts at risk |
 | `05_reclassify` | applies changed labels in either direction: copy the file, check its checksum, update the reference, then delete the old copy; relabels the chunks (and, with vector_search, moves them between indexes); `reclass_log` |
 
 ## Requirements
@@ -130,7 +131,20 @@ test workspace:
 | `event_nation_key` | `Germany` | `7`: `upper(trim())`, `COUNTRY_ALIASES`, then `n_name` in `NATION_TABLE` |
 | `event_start` / `event_end` | `12.06.1995` / `23.06.1995` | `1995-06-12` / `1995-06-23`, by `parse_date` |
 
-To query them with ProGraph, use the ProGraph-Search A1 mapping (`src/kit/a1/a1_mapping.yaml`) with two sources changed:
+`06_search_and_graph` does all of this in one notebook: ProGraph from wheels on a volume, the search, the facts and
+the SPARQL. Before running it:
+
+1. Download `wheels.zip` from the release
+   https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293 and unzip it (16 `.whl` files,
+   ProGraph 1.4.4 and its dependencies, built for Python 3.12 on Linux).
+2. `CREATE VOLUME IF NOT EXISTS <catalog>.<schema>.wheels;` and upload the `.whl` files to it (Catalog Explorer,
+   Upload to this volume). Or set `PROGRAPH_WHEELS` to wherever they are.
+3. In `_config`, set `GRAPH_KIT_SCHEMA` (the earlier kit's schema, for `customer_ka` and `supplier_n`),
+   `TPCH_SCHEMA`, and `GRAPH_WAREHOUSE_ID` to a **serverless or Pro SQL warehouse**. ProGraph connects through the
+   SQL connector, which speaks Thrift, and Lakehouse RT does not accept Thrift. Search still runs on
+   `SEARCH_WAREHOUSE_ID` (Lakehouse RT).
+
+To query them with ProGraph yourself, use the ProGraph-Search A1 mapping (`src/kit/a1/a1_mapping.yaml`) with two sources changed:
 
 ```yaml
 sources:

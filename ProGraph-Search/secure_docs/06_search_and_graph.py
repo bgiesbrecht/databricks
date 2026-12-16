@@ -1,0 +1,286 @@
+# Databricks notebook source
+# MAGIC %md
+# MAGIC # 06 Search, then the graph: from a question to the orders the documents put at risk
+# MAGIC
+# MAGIC 1. **Installs ProGraph** from wheels on a volume (no package index needed).
+# MAGIC 2. **Searches** the documents with `secure_search` (on Lakehouse RT when `SEARCH_WAREHOUSE_ID` names one).
+# MAGIC 3. **Shows the facts** 03b resolved for the hits (`doc_facts`): event type, nation key, start and end.
+# MAGIC 4. **Asks the graph**, with ProGraph and SPARQL: which key-account orders had a sea-freight line in transit
+# MAGIC    through each strike the search found, with the customer or the supplier in the strike's nation?
+# MAGIC
+# MAGIC Every step runs as you: the row filters decide which chunks, facts and documents you see, so a reader not
+# MAGIC cleared for a strike article gets neither the article nor its orders.
+# MAGIC
+# MAGIC **Needs.** In `_config`: `GRAPH_KIT_SCHEMA` (the earlier ProGraph-Search kit's schema, for `customer_ka` and
+# MAGIC `supplier_n`), `TPCH_SCHEMA`, and `GRAPH_WAREHOUSE_ID`, a serverless or Pro SQL warehouse: ProGraph connects
+# MAGIC through the SQL connector, whose protocol Lakehouse RT does not accept. Search still runs on Lakehouse RT. The ProGraph
+# MAGIC wheels in `PROGRAPH_WHEELS` (default `/Volumes/<catalog>/<schema>/wheels`): the 16 `.whl` files of
+# MAGIC `wheels.zip` from https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293 (download it,
+# MAGIC unzip it, upload the `.whl` files to the volume). TPC-H and the earlier kit's tables are only read.
+
+# COMMAND ----------
+
+# MAGIC %run ./_config
+
+# COMMAND ----------
+
+import os, subprocess, sys
+
+WHEELS = PROGRAPH_WHEELS or f"/Volumes/{CATALOG}/{SCHEMA}/wheels"
+if not os.path.isdir(WHEELS) or not [f for f in os.listdir(WHEELS) if f.startswith("prograph-")]:
+    raise FileNotFoundError(f"No ProGraph wheel in {WHEELS}. Download wheels.zip from "
+                            "https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293, unzip it "
+                            f"and upload its .whl files to {WHEELS} (CREATE VOLUME IF NOT EXISTS {S}.wheels first).")
+subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--no-index", "--find-links", WHEELS,
+                       f"prograph=={PROGRAPH_VERSION}", "databricks-sql-connector"])
+dbutils.library.restartPython()
+
+# COMMAND ----------
+
+# MAGIC %run ./_config
+
+# COMMAND ----------
+
+QUESTION = "dock strike in Hamburg"
+K = 5
+
+assert GRAPH_KIT_SCHEMA, "Set GRAPH_KIT_SCHEMA in _config: the earlier kit's schema with customer_ka and supplier_n"
+GRAPH_WH = GRAPH_WAREHOUSE_ID
+assert GRAPH_WH, "Set GRAPH_WAREHOUSE_ID in _config: a serverless or Pro SQL warehouse"
+from importlib.metadata import version
+print("ProGraph", version("prograph"), "| graph SQL on warehouse", GRAPH_WH)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 1. Search
+
+# COMMAND ----------
+
+hits, note = secure_search(QUESTION, k=K)
+print(note)
+display(hits)
+doc_ids = list(dict.fromkeys(hits["doc_id"])) if len(hits) else []
+print("documents found:", doc_ids)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 2. The facts 03b resolved for them
+
+# COMMAND ----------
+
+if doc_ids:
+    ids = ", ".join(sql_str(d) for d in doc_ids)
+    display(spark.sql(f"""SELECT f.doc_id, f.doc_type, f.level, f.event_type, f.event_nation_key, n.n_name AS nation,
+           f.country_printed_as, f.port, f.event_start, f.event_end
+    FROM {S}.doc_facts f LEFT JOIN {TPCH_SCHEMA}.nation n ON n.n_nationkey = f.event_nation_key
+    WHERE f.doc_id IN ({ids}) ORDER BY f.doc_id"""))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 3. The graph: ProGraph, SPARQL
+# MAGIC
+# MAGIC The ProGraph-Search A1 mapping, with the Document node read from `doc_facts` (03b) instead of the earlier
+# MAGIC kit's `doc_fields`. Customers and suppliers come from the earlier kit, the rest from TPC-H.
+
+# COMMAND ----------
+
+import tempfile, yaml
+from databricks import sql as dbsql
+from databricks.sdk.core import Config
+from prograph import ProGraph
+from prograph.config import load_config
+
+MAPPING = """
+version: "1.0"
+graph:
+  name: tpch_documents_a1
+variables:
+  tpch: main
+  kit: main
+sources:
+  customer: {table: "${var.kit}.customer_ka"}     # customer + company_name + key_account (notebook 05)
+  supplier: {table: "${var.kit}.supplier_n"}      # supplier + company_name
+  orders: {table: "${var.tpch}.orders"}
+  lineitem: {table: "${var.tpch}.lineitem"}
+  part: {table: "${var.tpch}.part"}
+  partsupp: {table: "${var.tpch}.partsupp"}
+  nation: {table: "${var.tpch}.nation"}
+  region: {table: "${var.tpch}.region"}
+  doc_fields: {table: "${var.kit}.doc_fields"}
+  doc_lines: {table: "${var.kit}.doc_lines"}
+
+nodes:
+  - label: Customer
+    source: customer
+    id_column: c_custkey
+    iri_template: "http://lod2.eu/schemas/rdfh/customer/{c_custkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#customer"
+    keys: trusted
+    properties: {c_name: c_name, c_mktsegment: c_mktsegment, c_acctbal: c_acctbal, company_name: company_name,
+                 key_account: key_account}
+  - label: Orders
+    source: orders
+    id_column: o_orderkey
+    iri_template: "http://lod2.eu/schemas/rdfh/orders/{o_orderkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#orders"
+    keys: trusted
+    properties: {o_orderstatus: o_orderstatus, o_ordertotalprice: o_totalprice, o_orderdate: o_orderdate,
+                 o_orderpriority: o_orderpriority, o_clerk: o_clerk}
+  - label: Lineitem
+    source: lineitem
+    id_column: [l_orderkey, l_linenumber]
+    iri_template: "http://lod2.eu/schemas/rdfh/lineitem/{l_orderkey}_{l_linenumber}"
+    class_iri: "http://lod2.eu/schemas/rdfh#lineitem"
+    keys: trusted
+    properties: {l_linequantity: l_quantity, l_lineextendedprice: l_extendedprice, l_linediscount: l_discount,
+                 l_linetax: l_tax, l_returnflag: l_returnflag, l_linestatus: l_linestatus, l_shipdate: l_shipdate,
+                 l_commitdate: l_commitdate, l_receiptdate: l_receiptdate, l_shipmode: l_shipmode,
+                 l_shipinstruct: l_shipinstruct}
+  - label: Part
+    source: part
+    id_column: p_partkey
+    iri_template: "http://lod2.eu/schemas/rdfh/part/{p_partkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#part"
+    keys: trusted
+    properties: {p_name: p_name, p_mfgr: p_mfgr, p_brand: p_brand, p_type: p_type, p_size: p_size,
+                 p_container: p_container, p_retailprice: p_retailprice}
+  - label: Partsupp
+    source: partsupp
+    id_column: [ps_partkey, ps_suppkey]
+    iri_template: "http://lod2.eu/schemas/rdfh/partsupp/{ps_partkey}_{ps_suppkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#partsupp"
+    keys: trusted
+    properties: {ps_availqty: ps_availqty, ps_supplycost: ps_supplycost}
+  - label: Supplier
+    source: supplier
+    id_column: s_suppkey
+    iri_template: "http://lod2.eu/schemas/rdfh/supplier/{s_suppkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#supplier"
+    keys: trusted
+    properties: {s_name: s_name, s_acctbal: s_acctbal, company_name: company_name}
+  - label: Nation
+    source: nation
+    id_column: n_nationkey
+    iri_template: "http://lod2.eu/schemas/rdfh/nation/{n_nationkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#nation"
+    keys: trusted
+    properties: {n_name: n_name}
+  - label: Region
+    source: region
+    id_column: r_regionkey
+    iri_template: "http://lod2.eu/schemas/rdfh/region/{r_regionkey}"
+    class_iri: "http://lod2.eu/schemas/rdfh#region"
+    keys: trusted
+    properties: {r_name: r_name}
+  - label: Document
+    source: doc_fields
+    id_column: doc_id
+    iri_template: "http://example.org/arvenholt/doc/{doc_id}"
+    class_iri: "http://example.org/arvenholt#Document"
+    keys: trusted
+    properties: {doc_type: doc_type, doc_date: doc_date, title: title, doc_number: doc_number,
+                 amount: amount, amount_claimed: amount_claimed, event_type: event_type, port: port,
+                 event_start: event_start, event_end: event_end, material: material, brand: brand,
+                 period_from: period_from, period_to: period_to, effective_date: effective_date,
+                 deadline: deadline, carrier: carrier, vessel: vessel, complaint_code: complaint_code,
+                 complaint: complaint, sentiment: sentiment, reason: reason,
+                 order_method: order_method, cust_method: cust_method, supp_method: supp_method}
+
+relationships:
+  - {type: C_HAS_NATION, source: customer, start_node: {label: Customer, column: c_custkey}, end_node: {label: Nation, column: c_nationkey}}
+  - {type: O_HAS_CUSTOMER, source: orders, start_node: {label: Orders, column: o_orderkey}, end_node: {label: Customer, column: o_custkey}}
+  - type: L_HAS_ORDER
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Orders, column: l_orderkey}
+  - type: L_HAS_PART
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Part, column: l_partkey}
+  - type: L_HAS_SUPPLIER
+    source: lineitem
+    start_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+    end_node: {label: Supplier, column: l_suppkey}
+  - type: PS_HAS_PART
+    source: partsupp
+    start_node: {label: Partsupp, column: [ps_partkey, ps_suppkey]}
+    end_node: {label: Part, column: ps_partkey}
+  - type: PS_HAS_SUPPLIER
+    source: partsupp
+    start_node: {label: Partsupp, column: [ps_partkey, ps_suppkey]}
+    end_node: {label: Supplier, column: ps_suppkey}
+  - {type: S_HAS_NATION, source: supplier, start_node: {label: Supplier, column: s_suppkey}, end_node: {label: Nation, column: s_nationkey}}
+  - {type: N_HAS_REGION, source: nation, start_node: {label: Nation, column: n_nationkey}, end_node: {label: Region, column: n_regionkey}}
+  - {type: ABOUT_ORDER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Orders, column: order_key}}
+  - {type: ABOUT_CUSTOMER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Customer, column: cust_key}}
+  - {type: ABOUT_SUPPLIER, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Supplier, column: supp_key}}
+  - {type: ABOUT_NATION, source: doc_fields, start_node: {label: Document, column: doc_id}, end_node: {label: Nation, column: event_nation_key}}
+  - type: ABOUT_LINEITEM
+    source: doc_lines
+    start_node: {label: Document, column: doc_id}
+    end_node: {label: Lineitem, column: [l_orderkey, l_linenumber]}
+
+rdf:
+  vocab_iri: "http://lod2.eu/schemas/rdfh#"
+  auto_generate: true
+"""
+m = yaml.safe_load(MAPPING)
+m["sources"]["doc_fields"] = {"table": f"{S}.doc_facts"}
+m["sources"]["doc_lines"] = {"table": f"{S}.doc_facts_lines"}
+path = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False).name
+yaml.safe_dump(m, open(path, "w"), sort_keys=False)
+
+# The connector speaks Thrift, which Lakehouse RT does not accept: the graph's SQL needs a SQL warehouse.
+wh_type = str(vs_client().warehouses.get(GRAPH_WH).warehouse_type or "")
+assert "REALTIME" not in wh_type.upper(), (
+    f"Warehouse {GRAPH_WH} is Lakehouse RT, which the SQL connector cannot use. Set GRAPH_WAREHOUSE_ID in _config to a "
+    "serverless or Pro SQL warehouse (search stays on SEARCH_WAREHOUSE_ID).")
+cfg = Config()
+conn = dbsql.connect(server_hostname=cfg.host.replace("https://", ""), http_path=f"/sql/1.0/warehouses/{GRAPH_WH}",
+                     credentials_provider=lambda: cfg.authenticate)
+engine = ProGraph(backend="databricks_sql", connection=conn,
+                  schema=load_config(path, variables={"tpch": TPCH_SCHEMA, "kit": GRAPH_KIT_SCHEMA}).to_schema())
+
+# COMMAND ----------
+
+# For each strike among the documents found: the key-account customers with a sea-freight line in transit while it
+# lasts, the customer or the supplier being in the strike's nation, and their orders.
+values = " ".join(f"<http://example.org/arvenholt/doc/{d}>" for d in doc_ids) or "<http://example.org/arvenholt/doc/none>"
+SPARQL = """PREFIX rdfh: <http://lod2.eu/schemas/rdfh#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?strike_doc ?order ?ordered ?shipped ?received ?customer_nation ?supplier_nation ?company WHERE {
+  VALUES ?d { %s }
+  ?d rdfh:event_type "strike" ; rdfh:aboutNation ?nat ; rdfh:event_start ?start ; rdfh:event_end ?end .
+  ?li a rdfh:lineitem ; rdfh:lHasOrder ?o ; rdfh:lHasSupplier ?supp ;
+      rdfh:l_shipdate ?shipped ; rdfh:l_receiptdate ?received ; rdfh:l_shipmode "SHIP" .
+  ?o rdfh:oHasCustomer ?cust ; rdfh:o_orderdate ?ordered .
+  ?cust rdfh:key_account true ; rdfh:cHasNation ?cn ; rdfh:company_name ?company .
+  ?supp rdfh:sHasNation ?sn .
+  ?cn rdfh:n_name ?customer_nation . ?sn rdfh:n_name ?supplier_nation .
+  FILTER ((?cn = ?nat || ?sn = ?nat) && ?shipped <= ?end && ?received >= ?start
+          && ?ordered >= "1994-07-01"^^xsd:date && ?ordered <= "1996-06-30"^^xsd:date)
+  BIND (STRAFTER(STR(?d), "/doc/") AS ?strike_doc)
+  BIND (STRAFTER(STR(?o), "/orders/") AS ?order)
+} ORDER BY ?strike_doc ?shipped""" % values
+print(SPARQL)
+
+# COMMAND ----------
+
+import time
+import pandas as pd
+
+t = time.time()
+rows = engine.execute(SPARQL, language="sparql", return_type="list")
+took = time.time() - t
+plain = lambda v: v.get("value") if isinstance(v, dict) else v
+orders = pd.DataFrame([{k: plain(v) for k, v in r.items()} for r in rows])
+print(f"{len(orders)} order lines in {took:.1f} s; the SQL ProGraph generated: "
+      f"{len(engine.to_sql(SPARQL, language='sparql')):,} characters")
+display(orders)
+if len(orders):
+    display(orders.groupby("strike_doc").agg(orders=("order", "nunique"), customers=("company", "nunique")).reset_index())
+else:
+    print("No strike among the documents found, or none you may read.")

@@ -122,6 +122,14 @@ COUNTRY_ALIASES = {"USA": "UNITED STATES", "US": "UNITED STATES", "U.S.": "UNITE
                    "UK": "UNITED KINGDOM", "U.K.": "UNITED KINGDOM", "GREAT BRITAIN": "UNITED KINGDOM", "BRITAIN": "UNITED KINGDOM",
                    "ENGLAND": "UNITED KINGDOM", "RUSSIAN FEDERATION": "RUSSIA", "PRC": "CHINA", "THE NETHERLANDS": "NETHERLANDS"}
 
+# ---- Search, then the graph (06_search_and_graph) -------------------------------------------------------------------
+PROGRAPH_WHEELS = ""                  # volume folder holding the ProGraph wheels; "" = /Volumes/<CATALOG>/<SCHEMA>/wheels
+PROGRAPH_VERSION = "1.4.4+g675a293"   # the version tested with this kit
+TPCH_SCHEMA = "samples.tpch_sf100"    # TPC-H, read only
+GRAPH_KIT_SCHEMA = ""                 # the earlier ProGraph-Search kit's schema: customer_ka and supplier_n (read only)
+GRAPH_WAREHOUSE_ID = ""               # a serverless or Pro SQL warehouse for the graph's SQL (not Lakehouse RT: the
+                                      # SQL connector ProGraph uses speaks Thrift, which RT does not accept)
+
 # ---- File types ----------------------------------------------------------------------------------------------------
 PARSE_EXT = ["pdf", "docx", "doc", "pptx", "ppt", "png", "jpg", "jpeg"]           # read with ai_parse_document
 TEXT_EXT = ["txt", "md", "csv", "json", "xml", "eml", "x12", "edi", "html", "htm"]  # read as UTF-8 text
