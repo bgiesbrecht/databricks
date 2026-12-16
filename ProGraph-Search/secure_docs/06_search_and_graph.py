@@ -11,8 +11,12 @@
 # MAGIC Every step runs as you: the row filters decide which chunks, facts and documents you see, so a reader not
 # MAGIC cleared for a strike article gets neither the article nor its orders.
 # MAGIC
-# MAGIC **Needs.** In `_config`: `GRAPH_KIT_SCHEMA` (the earlier ProGraph-Search kit's schema, for `customer_ka` and
-# MAGIC `supplier_n`), `TPCH_SCHEMA`, and `GRAPH_WAREHOUSE_ID`, a serverless or Pro SQL warehouse: ProGraph connects
+# MAGIC **Key accounts.** `KEY_ACCOUNTS = "rule"` (default) rebuilds the earlier kit's 300 key accounts from TPC-H by its
+# MAGIC own rule (the same list); `"documents"` takes the customers whose numbers the documents print. Customers are named
+# MAGIC as the documents name them (from 03b), else by TPC-H's `c_name`. 06 writes `key_accounts` and the views
+# MAGIC `graph_customers` and `graph_suppliers`; set `GRAPH_KIT_SCHEMA` to use the earlier kit's tables instead.
+# MAGIC
+# MAGIC **Needs.** In `_config`: `TPCH_SCHEMA` and `GRAPH_WAREHOUSE_ID`, a serverless or Pro SQL warehouse: ProGraph connects
 # MAGIC through the SQL connector, whose protocol Lakehouse RT does not accept. Search still runs on Lakehouse RT. The ProGraph
 # MAGIC wheels in `PROGRAPH_WHEELS` (default `/Volumes/<catalog>/<schema>/wheels`): the 16 `.whl` files of
 # MAGIC `wheels.zip` from https://github.com/bgiesbrecht/databricks/releases/tag/prograph-search-675a293 (download it,
@@ -44,7 +48,6 @@ dbutils.library.restartPython()
 QUESTION = "dock strike in Hamburg"
 K = 5
 
-assert GRAPH_KIT_SCHEMA, "Set GRAPH_KIT_SCHEMA in _config: the earlier kit's schema with customer_ka and supplier_n"
 GRAPH_WH = GRAPH_WAREHOUSE_ID
 assert GRAPH_WH, "Set GRAPH_WAREHOUSE_ID in _config: a serverless or Pro SQL warehouse"
 from importlib.metadata import version
@@ -82,8 +85,8 @@ if doc_ids:
 # MAGIC %md
 # MAGIC ## 3. The graph: ProGraph, SPARQL
 # MAGIC
-# MAGIC The ProGraph-Search A1 mapping, with the Document node read from `doc_facts` (03b) instead of the earlier
-# MAGIC kit's `doc_fields`. Customers and suppliers come from the earlier kit, the rest from TPC-H.
+# MAGIC The ProGraph-Search A1 mapping, with the Document node read from `doc_facts` (03b), customers and suppliers from
+# MAGIC the views above (or the earlier kit's tables), the rest from TPC-H.
 
 # COMMAND ----------
 
@@ -227,7 +230,38 @@ rdf:
   vocab_iri: "http://lod2.eu/schemas/rdfh#"
   auto_generate: true
 """
+if GRAPH_KIT_SCHEMA:   # the earlier kit's customers (its key accounts and company names) and suppliers
+    customers, suppliers = f"{GRAPH_KIT_SCHEMA}.customer_ka", f"{GRAPH_KIT_SCHEMA}.supplier_n"
+else:                  # from TPC-H and the documents
+    assert KEY_ACCOUNTS in ("rule", "documents"), KEY_ACCOUNTS
+    # The earlier kit's key accounts (its kit/focus.py): in six nations, customers with at least 3 orders from
+    # 1994-07-01 to 1996-06-30, then the first 10 per nation and segment by a fixed hash. Rebuilt from TPC-H alone,
+    # it is the same 300 customers.
+    rule = f"""SELECT c_custkey FROM (
+      SELECT c.c_custkey, row_number() OVER (PARTITION BY c.c_nationkey, c.c_mktsegment
+                                             ORDER BY xxhash64(CAST(c.c_custkey AS BIGINT), CAST(99 AS BIGINT))) AS rk
+      FROM {TPCH_SCHEMA}.customer c JOIN {TPCH_SCHEMA}.orders o ON o.o_custkey = c.c_custkey
+      WHERE c.c_nationkey IN (6, 7, 23, 2, 24, 12) AND o.o_orderdate BETWEEN DATE '1994-07-01' AND DATE '1996-06-30'
+      GROUP BY c.c_custkey, c.c_nationkey, c.c_mktsegment HAVING count(*) >= 3) WHERE rk <= 10"""
+    numbered = f"SELECT DISTINCT cust_key FROM {S}.doc_facts WHERE cust_key IS NOT NULL"
+    spark.sql(f"""CREATE OR REPLACE TABLE {S}.key_accounts COMMENT 'Key accounts for 06 (KEY_ACCOUNTS = {KEY_ACCOUNTS})'
+                  AS {rule if KEY_ACCOUNTS == 'rule' else numbered.replace('cust_key', 'cust_key AS c_custkey', 1)}""")
+    spark.sql(f"""CREATE OR REPLACE VIEW {S}.graph_customers
+    COMMENT 'TPC-H customers; key_account from key_accounts; company_name: the name the documents use, else c_name'
+    AS SELECT c.*, coalesce(d.company_name, c.c_name) AS company_name, k.c_custkey IS NOT NULL AS key_account
+    FROM {TPCH_SCHEMA}.customer c
+    LEFT JOIN {S}.key_accounts k ON k.c_custkey = c.c_custkey
+    LEFT JOIN (SELECT cust_key, mode(cust_name_printed_as) AS company_name FROM {S}.doc_facts
+               WHERE cust_key IS NOT NULL AND cust_name_printed_as IS NOT NULL GROUP BY cust_key) d ON d.cust_key = c.c_custkey""")
+    spark.sql(f"""CREATE OR REPLACE VIEW {S}.graph_suppliers COMMENT 'TPC-H suppliers, company_name = s_name'
+    AS SELECT s.*, s.s_name AS company_name FROM {TPCH_SCHEMA}.supplier s""")
+    customers, suppliers = f"{S}.graph_customers", f"{S}.graph_suppliers"
+    n_ka = spark.table(f"{S}.key_accounts").count()
+    print(f"key accounts ({KEY_ACCOUNTS}): {n_ka} customers")
+
 m = yaml.safe_load(MAPPING)
+m["sources"]["customer"] = {"table": customers}
+m["sources"]["supplier"] = {"table": suppliers}
 m["sources"]["doc_fields"] = {"table": f"{S}.doc_facts"}
 m["sources"]["doc_lines"] = {"table": f"{S}.doc_facts_lines"}
 path = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False).name
@@ -242,7 +276,7 @@ cfg = Config()
 conn = dbsql.connect(server_hostname=cfg.host.replace("https://", ""), http_path=f"/sql/1.0/warehouses/{GRAPH_WH}",
                      credentials_provider=lambda: cfg.authenticate)
 engine = ProGraph(backend="databricks_sql", connection=conn,
-                  schema=load_config(path, variables={"tpch": TPCH_SCHEMA, "kit": GRAPH_KIT_SCHEMA}).to_schema())
+                  schema=load_config(path, variables={"tpch": TPCH_SCHEMA, "kit": S}).to_schema())
 
 # COMMAND ----------
 

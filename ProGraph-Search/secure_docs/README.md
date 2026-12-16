@@ -139,10 +139,18 @@ the SPARQL. Before running it:
    ProGraph 1.4.4 and its dependencies, built for Python 3.12 on Linux).
 2. `CREATE VOLUME IF NOT EXISTS <catalog>.<schema>.wheels;` and upload the `.whl` files to it (Catalog Explorer,
    Upload to this volume). Or set `PROGRAPH_WHEELS` to wherever they are.
-3. In `_config`, set `GRAPH_KIT_SCHEMA` (the earlier kit's schema, for `customer_ka` and `supplier_n`),
-   `TPCH_SCHEMA`, and `GRAPH_WAREHOUSE_ID` to a **serverless or Pro SQL warehouse**. ProGraph connects through the
+3. In `_config`, set `TPCH_SCHEMA` and `GRAPH_WAREHOUSE_ID` to a **serverless or Pro SQL warehouse**. ProGraph connects through the
    SQL connector, which speaks Thrift, and Lakehouse RT does not accept Thrift. Search still runs on
    `SEARCH_WAREHOUSE_ID` (Lakehouse RT).
+
+**Key accounts without the earlier kit.** The strike question asks about key-account customers. 06 rebuilds the
+earlier kit's 300 key accounts from TPC-H by that kit's own rule (`KEY_ACCOUNTS = "rule"`: in six nations, customers
+with at least 3 orders from mid-1994 to mid-1996, the first 10 per nation and segment by a fixed hash). On TPC-H SF100
+it gives the same 300 customers. The rule needs no files. Customers are named as the documents name them (03b keeps
+the printed name of each printed customer number), else by TPC-H's `c_name`. The earlier kit's invented names for
+every customer came from word lists in its parquet files, which this kit does not use. `KEY_ACCOUNTS = "documents"`
+takes the customers whose numbers the documents print instead (235 of the 300). To use the earlier kit's
+`customer_ka` and `supplier_n` as they are, set `GRAPH_KIT_SCHEMA`.
 
 To query them with ProGraph yourself, use the ProGraph-Search A1 mapping (`src/kit/a1/a1_mapping.yaml`) with two sources changed:
 
@@ -152,12 +160,14 @@ sources:
   doc_lines:  {table: "<catalog>.<schema>.doc_facts_lines"}
 ```
 
-Leave the other sources as they are (the earlier kit's `customer_ka` and `supplier_n`, and TPC-H). The strike question
+Point `customer` and `supplier` at 06's `graph_customers` and `graph_suppliers` views (or the earlier kit's
+`customer_ka` and `supplier_n`), and the rest at TPC-H. The strike question
 ("which key-account orders were in transit through the strike?") then works unchanged. On the test documents it
 returned the earlier kit's 9 orders in 8.5 s on TPC-H SF100. `doc_facts` carries the row filter, so a reader sees the
 facts only of documents they may read.
 
-03b resolves **event facts only**. `order_key`, `cust_key` and `supp_key` stay NULL, and `doc_facts_lines` is empty;
+03b resolves **event facts and printed customer numbers**. `order_key` and `supp_key` stay NULL, as does `cust_key`
+for a customer named but not numbered, and `doc_facts_lines` is empty;
 the earlier kit's 05_resolve_to_keys resolves those from its customer and supplier name books. After changing
 `FIELDS`, re-extract just the affected types with `REEXTRACT_TYPES` in 03.
 

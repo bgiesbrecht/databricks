@@ -68,28 +68,28 @@ FIELDS = {
     "*": ["document date", "document reference number", "organization names"],
     # The earlier ProGraph-Search kit's fields, by its 29 document types. Replace with your own types.
     "customer_po": ["purchase order number", "customer name", "number of order lines"],
-    "order_ack": ["sales order number", "customer purchase order number", "customer name", "order date", "order total amount", "number of order lines"],
-    "invoice": ["invoice number", "sales order number", "invoice date", "due date", "total amount due", "customer name", "number of order lines"],
-    "credit_memo": ["credit memo number", "original invoice number", "RMA number", "total credit amount", "customer name", "number of credited lines"],
+    "order_ack": ["sales order number", "customer purchase order number", "customer name", "order date", "order total amount", "number of order lines", "customer number"],
+    "invoice": ["invoice number", "sales order number", "invoice date", "due date", "total amount due", "customer name", "number of order lines", "customer number"],
+    "credit_memo": ["credit memo number", "original invoice number", "RMA number", "total credit amount", "customer name", "number of credited lines", "customer number"],
     "asn": ["shipping notice number", "sales order number", "customer name", "ship date", "number of lines"],
     "bill_of_lading": ["bill of lading number", "vessel name", "port of loading", "port of discharge", "consignee company"],
     "packing_list": ["shipment reference", "gross weight in kg", "number of packages"],
     "delivery_receipt": ["received by", "date received", "customer name", "number of lines"],
-    "return_authorisation": ["RMA number", "sales order number", "customer name", "date issued", "number of lines"],
+    "return_authorisation": ["RMA number", "sales order number", "customer name", "date issued", "number of lines", "customer number"],
     "complaint_email": ['sales order number', 'sender name', "sender's company", 'date sent'],
-    "call_log": ["sales order number", "customer company on the account", "supplier name", "date delivered"],
+    "call_log": ["sales order number", "customer company on the account", "supplier name", "date delivered", "account number"],
     "supplier_quote": ["quotation number", "supplier name", "quotation date", "valid until", "number of items"],
     "price_agreement": ["agreement number", "quotation number", "supplier name"],
     "replenishment_po": ["purchase order number", "agreement number", "supplier name", "order date", "order total amount", "number of items"],
     "supplier_invoice": ["invoice number", "buyer purchase order number", "total amount"],
     "goods_receipt_note": ["goods receipt number", "purchase order number", "date received"],
-    "customer_statement": ["customer name", "statement date", "balance due"],
-    "dunning_letter": ["invoice number", "letter date", "days overdue"],
+    "customer_statement": ["customer name", "statement date", "balance due", "customer number"],
+    "dunning_letter": ["invoice number", "letter date", "days overdue", "account number"],
     "spec_sheet": ["product name", "list price", "size code"],
-    "account_notes": ["customer name", "date of call", "orders in the last 12 months", "order value in the last 12 months"],
-    "edi_856": ["shipment identification number", "sales order number", "purchase order number", "number of order lines"],
-    "edi_810": ["invoice number", "sales order number", "total amount", "number of order lines"],
-    "demand_letter": ["invoice number", "amount outstanding", "due date", "days overdue", "pay-by deadline", "customer name"],
+    "account_notes": ["customer name", "date of call", "orders in the last 12 months", "order value in the last 12 months", "account number"],
+    "edi_856": ["shipment identification number", "sales order number", "purchase order number", "number of order lines", "customer number"],
+    "edi_810": ["invoice number", "sales order number", "total amount", "number of order lines", "customer number"],
+    "demand_letter": ["invoice number", "amount outstanding", "due date", "days overdue", "pay-by deadline", "customer name", "account number"],
     "breach_notice": ["agreement number", "supplier name", "cure deadline", "worst delay in days"],
     "arbitration_summary": ["file number", "amount claimed", "date notice served"],
     "news_item": ["date of the event", "company named", "event type", "country", "port or city",
@@ -113,6 +113,16 @@ FACT_ROLES = [
     ("trade_advisory", "effective date", "effective_date", 1),
     ("trade_advisory", "material", "material", 1),
     ("*", "document date", "doc_date", 9),
+    # customers: the printed number (a TPC-H c_custkey), and the name the document uses for it
+    *[(t, "customer number", "cust_no", 1) for t in ("order_ack", "invoice", "credit_memo", "return_authorisation",
+                                                     "customer_statement", "edi_856", "edi_810")],
+    *[(t, "account number", "cust_no", 1) for t in ("demand_letter", "dunning_letter", "call_log", "account_notes")],
+    *[(t, "customer name", "cust_name", 1) for t in ("account_notes", "asn", "credit_memo", "customer_po",
+                                                     "customer_statement", "delivery_receipt", "demand_letter",
+                                                     "dunning_letter", "invoice", "order_ack", "return_authorisation")],
+    ("bill_of_lading", "consignee company", "cust_name", 1),
+    ("call_log", "customer company on the account", "cust_name", 1),
+    ("complaint_email", "sender's company", "cust_name", 1),
 ]
 EVENT_TYPES = ["strike", "lockout", "port closure", "blockade", "storm", "typhoon", "hurricane", "flood", "fire",
                "earthquake", "embargo", "sanction", "recall"]   # an extracted event type is resolved to the first it contains
@@ -126,7 +136,10 @@ COUNTRY_ALIASES = {"USA": "UNITED STATES", "US": "UNITED STATES", "U.S.": "UNITE
 PROGRAPH_WHEELS = ""                  # volume folder holding the ProGraph wheels; "" = /Volumes/<CATALOG>/<SCHEMA>/wheels
 PROGRAPH_VERSION = "1.4.4+g675a293"   # the version tested with this kit
 TPCH_SCHEMA = "samples.tpch_sf100"    # TPC-H, read only
-GRAPH_KIT_SCHEMA = ""                 # the earlier ProGraph-Search kit's schema: customer_ka and supplier_n (read only)
+GRAPH_KIT_SCHEMA = ""                 # optional: the earlier kit's schema, to use its customer_ka and supplier_n; ""
+                                      # = 06 builds them from TPC-H (see KEY_ACCOUNTS)
+KEY_ACCOUNTS = "rule"                 # "rule": the earlier kit's 300 key accounts, rebuilt from TPC-H by its rule (the
+                                      # same list); "documents": the customers whose numbers the documents print
 GRAPH_WAREHOUSE_ID = ""               # a serverless or Pro SQL warehouse for the graph's SQL (not Lakehouse RT: the
                                       # SQL connector ProGraph uses speaks Thrift, which RT does not accept)
 
